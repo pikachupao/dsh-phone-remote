@@ -4593,7 +4593,8 @@ async function sendMessage() {
     }
     if (state.current !== current) return
 
-    const mode = current.running ? state.mode : 'queue'
+    const wasRunning = current.running
+    const mode = wasRunning ? state.mode : 'queue'
     const timeZone = (() => {
       try { return Intl.DateTimeFormat().resolvedOptions().timeZone } catch { return undefined }
     })()
@@ -4606,6 +4607,26 @@ async function sendMessage() {
     if (timeZone) body.clientTimeZone = timeZone
     await api(`/sessions/${encodeURIComponent(current.sessionId)}/prompt`, { method: 'POST', body })
     if (state.current !== current) return
+    state.images = []
+    state.files = []
+    input.value = ''
+    autoResizeComposer()
+    renderImagePreviews()
+    renderFilePreviews()
+    hideCommandMenu()
+    if (wasRunning) {
+      // Queue/steer while a turn is running is pending input, not a message
+      // that has been delivered. DSH shows it in the inbox/queue until the
+      // Agent actually consumes it; mirror that by not adding a transcript
+      // bubble optimistically. The durable user event will add it later.
+      showToast(mode === 'steer' ? '已插队，等待送达' : '已加入排队')
+      updateComposer()
+      updateChatHeader()
+      updateStreamingSlot()
+      await refreshChatState(current)
+      if (!current.ws && !current.reconnectTimer) reconnectStream()
+      return
+    }
     current.entries.push({
       kind: 'user',
       id: `local-${++current.localSeq}`,
@@ -4620,13 +4641,6 @@ async function sendMessage() {
       version: 1,
     })
     current.running = true
-    state.images = []
-    state.files = []
-    input.value = ''
-    autoResizeComposer()
-    renderImagePreviews()
-    renderFilePreviews()
-    hideCommandMenu()
     syncTranscript(current, { forceBottom: true })
     updateComposer()
     updateChatHeader()
