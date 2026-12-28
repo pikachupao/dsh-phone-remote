@@ -1,0 +1,8 @@
+#!/bin/sh
+# Block a push when the repository contains local identity values or secrets.
+cd "$(git rev-parse --show-toplevel)" || exit 1
+node scripts/privacy-check.mjs --history || {
+  echo
+  echo "Privacy check failed — push blocked. Fix the findings before publishing." >&2
+  exit 1
+}
