@@ -2158,6 +2158,31 @@ code {
   font-size: 11px;
 }
 
+.queue-item.is-editing {
+  border-color: var(--accent);
+}
+
+.queue-edit-input {
+  width: 100%;
+  min-height: 68px;
+  box-sizing: border-box;
+  padding: 8px 9px;
+  border: 1px solid var(--line-strong);
+  border-radius: 9px;
+  background: var(--field-bg);
+  color: var(--text);
+  font: inherit;
+  font-size: 16px;
+  line-height: 1.5;
+  resize: vertical;
+  outline: none;
+}
+
+.queue-edit-input:focus {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 3px var(--accent-soft);
+}
+
 .queue-item-actions {
   display: flex;
   justify-content: flex-end;
@@ -2175,6 +2200,11 @@ code {
   font: inherit;
   font-size: 11px;
   cursor: pointer;
+}
+
+.queue-action:disabled {
+  opacity: 0.42;
+  cursor: default;
 }
 
 .queue-action:active {

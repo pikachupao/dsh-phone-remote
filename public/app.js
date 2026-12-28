@@ -696,6 +696,7 @@ async function enterChat(sessionId, { pushState = true } = {}) {
     pendingInput: [],
     queue: [],
     queueCount: 0,
+    queueEditing: null,
     entries: [],
     entryNodes: new Map(),
     toolCalls: new Map(),
@@ -991,17 +992,26 @@ function renderQueuePanel() {
   const current = state.current
   const queue = Array.isArray(current?.queue) ? current.queue : []
   if (!current || current.terminalError || queue.length === 0) {
+    if (current) current.queueEditing = null
     panel.hidden = true
     list.replaceChildren()
     return
   }
+  if (current.queueEditing && !queue.some(item => item.id === current.queueEditing.id)) {
+    current.queueEditing = null
+  }
+  const active = document.activeElement
+  const focusEdit = active && typeof active.matches === 'function' && active.matches('[data-queue-edit-input]')
+    ? { id: active.dataset.queueId, start: active.selectionStart, end: active.selectionEnd }
+    : null
   panel.hidden = false
   if (countLabel) countLabel.textContent = `${queue.length} 条`
   list.replaceChildren()
   const placementNames = { queued: '排队', steering: '插队中', context: '上下文' }
   queue.forEach((item, index) => {
+    const editing = current.queueEditing?.id === item.id
     const card = document.createElement('article')
-    card.className = 'queue-item'
+    card.className = `queue-item${editing ? ' is-editing' : ''}`
     const head = document.createElement('div')
     head.className = 'queue-item-head'
     const number = document.createElement('span')
@@ -1022,31 +1032,138 @@ function renderQueuePanel() {
       head.appendChild(fileTag)
     }
     card.appendChild(head)
-    const text = document.createElement('p')
-    text.className = 'queue-item-text'
-    text.textContent = item.text || (Number(item.images) > 0 || (item.files || []).length > 0 ? '（附件消息，无文字）' : '（无文本内容）')
-    card.appendChild(text)
+    if (editing) {
+      const textarea = document.createElement('textarea')
+      textarea.className = 'queue-edit-input'
+      textarea.rows = 3
+      textarea.value = current.queueEditing.text
+      textarea.dataset.queueEditInput = ''
+      textarea.dataset.queueId = item.id
+      textarea.setAttribute('aria-label', `编辑第 ${index + 1} 条排队消息`)
+      textarea.spellcheck = false
+      card.appendChild(textarea)
+    } else {
+      const text = document.createElement('p')
+      text.className = 'queue-item-text'
+      text.textContent = item.text || (Number(item.images) > 0 || (item.files || []).length > 0 ? '（附件消息，无文字）' : '（无文本内容）')
+      card.appendChild(text)
+    }
     const actions = document.createElement('div')
     actions.className = 'queue-item-actions'
-    if (item.placement === 'queued') {
-      const steer = document.createElement('button')
-      steer.type = 'button'
-      steer.className = 'queue-action is-primary'
-      steer.dataset.queueAction = 'steer'
-      steer.dataset.queueId = item.id
-      steer.textContent = '插队'
-      actions.appendChild(steer)
+    if (editing) {
+      const save = document.createElement('button')
+      save.type = 'button'
+      save.className = 'queue-action is-primary'
+      save.dataset.queueAction = 'save-edit'
+      save.dataset.queueId = item.id
+      save.disabled = !String(current.queueEditing.text || '').trim()
+      save.textContent = '保存'
+      const cancel = document.createElement('button')
+      cancel.type = 'button'
+      cancel.className = 'queue-action'
+      cancel.dataset.queueAction = 'cancel-edit'
+      cancel.dataset.queueId = item.id
+      cancel.textContent = '取消'
+      actions.append(save, cancel)
+    } else {
+      const editable = Number(item.images || 0) === 0 && (item.files || []).length === 0 && String(item.text || '').trim() !== ''
+      const edit = document.createElement('button')
+      edit.type = 'button'
+      edit.className = 'queue-action'
+      edit.dataset.queueAction = 'edit'
+      edit.dataset.queueId = item.id
+      edit.textContent = '编辑'
+      edit.disabled = !editable
+      edit.title = editable ? '修改这条排队消息的文字' : '带图片/文件或没有文字的排队消息不支持编辑'
+      edit.setAttribute('aria-label', editable ? `编辑第 ${index + 1} 条排队消息` : `第 ${index + 1} 条排队消息不支持编辑`)
+      actions.appendChild(edit)
+      if (item.placement === 'queued') {
+        const steer = document.createElement('button')
+        steer.type = 'button'
+        steer.className = 'queue-action is-primary'
+        steer.dataset.queueAction = 'steer'
+        steer.dataset.queueId = item.id
+        steer.textContent = '插队'
+        actions.appendChild(steer)
+      }
+      const remove = document.createElement('button')
+      remove.type = 'button'
+      remove.className = 'queue-action is-danger'
+      remove.dataset.queueAction = 'remove'
+      remove.dataset.queueId = item.id
+      remove.textContent = '移除'
+      actions.appendChild(remove)
     }
-    const remove = document.createElement('button')
-    remove.type = 'button'
-    remove.className = 'queue-action is-danger'
-    remove.dataset.queueAction = 'remove'
-    remove.dataset.queueId = item.id
-    remove.textContent = '移除'
-    actions.appendChild(remove)
     card.appendChild(actions)
     list.appendChild(card)
   })
+  if (focusEdit) {
+    const input = list.querySelector('[data-queue-edit-input]')
+    if (input && input.dataset.queueId === focusEdit.id) {
+      input.focus()
+      try {
+        input.setSelectionRange(
+          Math.min(Number(focusEdit.start) || 0, input.value.length),
+          Math.min(Number(focusEdit.end) || 0, input.value.length),
+        )
+      } catch {}
+    }
+  }
+}
+
+function beginQueueEdit(itemId) {
+  const current = state.current
+  const item = current?.queue?.find(entry => entry.id === itemId)
+  if (!current || !item) return
+  if (Number(item.images || 0) > 0 || (item.files || []).length > 0 || !String(item.text || '').trim()) {
+    showToast('带图片/文件或没有文字的排队消息不支持编辑')
+    return
+  }
+  current.queueEditing = { id: itemId, text: String(item.text || ''), original: String(item.text || '') }
+  renderQueuePanel()
+  const input = $('#queueList [data-queue-edit-input]')
+  if (input) {
+    input.focus()
+    try { input.setSelectionRange(input.value.length, input.value.length) } catch {}
+  }
+}
+
+function cancelQueueEdit() {
+  const current = state.current
+  if (!current?.queueEditing) return
+  current.queueEditing = null
+  renderQueuePanel()
+}
+
+async function saveQueueEdit(itemId) {
+  const current = state.current
+  const editing = current?.queueEditing
+  if (!current || !editing || editing.id !== itemId) return
+  if (!String(editing.text || '').trim()) {
+    showToast('排队消息内容不能为空')
+    const input = $('#queueList [data-queue-edit-input]')
+    if (input) input.focus()
+    return
+  }
+  if (editing.text === editing.original) {
+    cancelQueueEdit()
+    showToast('排队消息没有修改')
+    return
+  }
+  try {
+    await api(`/sessions/${encodeURIComponent(current.sessionId)}/queue`, {
+      method: 'POST',
+      body: { itemId, action: 'edit', text: editing.text },
+    })
+    if (state.current !== current) return
+    current.queueEditing = null
+    renderQueuePanel()
+    showToast('排队消息已修改')
+    await refreshChatState(current)
+  } catch (error) {
+    showToast(error.message || '修改排队消息失败')
+    await refreshChatState(current)
+  }
 }
 
 async function updateQueueItem(current, itemId, action) {
@@ -5645,7 +5762,31 @@ function installEvents() {
   $('#queueList').addEventListener('click', event => {
     const button = event.target.closest('[data-queue-action]')
     if (!button) return
-    void updateQueueItem(state.current, button.dataset.queueId, button.dataset.queueAction)
+    const action = button.dataset.queueAction
+    if (action === 'edit') { beginQueueEdit(button.dataset.queueId); return }
+    if (action === 'cancel-edit') { cancelQueueEdit(); return }
+    if (action === 'save-edit') { void saveQueueEdit(button.dataset.queueId); return }
+    void updateQueueItem(state.current, button.dataset.queueId, action)
+  })
+  $('#queueList').addEventListener('input', event => {
+    const input = event.target.closest('[data-queue-edit-input]')
+    if (!input) return
+    const current = state.current
+    if (!current?.queueEditing || current.queueEditing.id !== input.dataset.queueId) return
+    current.queueEditing.text = input.value
+    const save = $('#queueList [data-queue-action="save-edit"]')
+    if (save) save.disabled = !input.value.trim()
+  })
+  $('#queueList').addEventListener('keydown', event => {
+    const input = event.target.closest('[data-queue-edit-input]')
+    if (!input) return
+    if (event.key === 'Escape') {
+      event.preventDefault()
+      cancelQueueEdit()
+    } else if (event.key === 'Enter' && (event.metaKey || event.ctrlKey)) {
+      event.preventDefault()
+      void saveQueueEdit(input.dataset.queueId)
+    }
   })
   $('#questionBody').addEventListener('change', event => {
     const input = event.target.closest('input[type="radio"], input[type="checkbox"]')

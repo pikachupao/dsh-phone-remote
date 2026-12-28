@@ -1,6 +1,6 @@
 {
   "name": "dsh-phone-remote",
-  "version": "0.4.1",
+  "version": "0.4.2",
   "private": true,
   "type": "module",
   "description": "Control this DeepSeek Harness desktop from a phone over IPv6 HTTPS or the local network, with sidebar pairing, file previews/upload progress, subagent browsing, Token 计费 summary and browser notifications.",

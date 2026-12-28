@@ -34,7 +34,7 @@ import {
 
 const PUBLIC_DIR = fileURLToPath(new URL('../public/', import.meta.url))
 const PACKAGE_DIR = fileURLToPath(new URL('../', import.meta.url))
-const VERSION = '0.4.1'
+const VERSION = '0.4.2'
 
 function defaultTlsDirectory() {
   return path.join(process.env.DSH_HOME || path.join(os.homedir(), '.dsh'), 'phone-remote', 'tls')
@@ -2217,11 +2217,18 @@ class PhoneRemoteServer {
     const sc = this._sc()
     const body = await this._readJson(req)
     const itemId = typeof body.itemId === 'string' ? body.itemId.trim() : ''
-    const action = body.action === 'remove' ? 'remove' : body.action === 'steer' ? 'steer' : ''
+    const action = body.action === 'remove' ? 'remove' : body.action === 'steer' ? 'steer' : body.action === 'edit' ? 'edit' : ''
     if (!itemId) throw httpError(400, '缺少排队消息 ID', 'queue-item')
     if (!action) throw httpError(400, '不支持的排队消息操作', 'queue-action')
+    let queueAction = { kind: action }
+    if (action === 'edit') {
+      const text = typeof body.text === 'string' ? body.text : ''
+      if (!text.trim()) throw httpError(400, '排队消息内容不能为空', 'queue-text')
+      if (text.length > 100000) throw httpError(413, '排队消息内容过长', 'queue-text-too-long')
+      queueAction = { kind: 'edit', content: [{ type: 'text', text }] }
+    }
     try {
-      await sc.updateQueue({ sessionId, itemId, action: { kind: action } })
+      await sc.updateQueue({ sessionId, itemId, action: queueAction })
     } catch (error) {
       const mapped = this._wrapServiceError(error)
       if (error?.code === 'session/queue-item-not-found') {
