@@ -12,6 +12,7 @@ import { randomUUID } from 'node:crypto'
 import QRCode from 'qrcode'
 import { WebSocketServer, WebSocket } from 'ws'
 import { CloudflareTunnel } from './tunnel.js'
+import { PushNotifier } from './push.js'
 import {
   normalizeEvent,
   normalizeSelection,
@@ -33,7 +34,7 @@ import {
 
 const PUBLIC_DIR = fileURLToPath(new URL('../public/', import.meta.url))
 const PACKAGE_DIR = fileURLToPath(new URL('../', import.meta.url))
-const VERSION = '0.3.2'
+const VERSION = '0.4.0'
 
 function defaultTlsDirectory() {
   return path.join(process.env.DSH_HOME || path.join(os.homedir(), '.dsh'), 'phone-remote', 'tls')
@@ -164,6 +165,7 @@ const STATIC_ROUTES = {
   '/': { file: 'app.html', type: 'text/html; charset=utf-8', cache: 'no-store' },
   '/app.js': { file: 'app.js', type: 'text/javascript; charset=utf-8', cache: 'no-cache' },
   '/app.css': { file: 'app.css', type: 'text/css; charset=utf-8', cache: 'no-cache' },
+  '/sw.js': { file: 'sw.js', type: 'text/javascript; charset=utf-8', cache: 'no-cache' },
   '/manifest.webmanifest': {
     file: 'manifest.webmanifest',
     type: 'application/manifest+json; charset=utf-8',
@@ -463,6 +465,7 @@ class PhoneRemoteServer {
     this.pendingQuestions = new Map()
     this.pendingApprovals = new Map()
     this.desktopRoutes = []
+    this.pushNotifier = null
     this.lastPhoneSeen = 0
     this.failures = new Map()
     this.qrCache = new Map()
@@ -520,6 +523,7 @@ class PhoneRemoteServer {
       try { ws.close(1008, 'pairing key rotated') } catch {}
     }
     this.activeWs.clear()
+    try { this.pushNotifier?.clear() } catch {}
     this.log('配对密钥已轮换，所有已配对设备需要重新扫码')
     return fresh
   }
@@ -566,6 +570,8 @@ class PhoneRemoteServer {
 
     this.accessKey = await this._loadOrCreateKey()
     if (this.closing) return
+    this.pushNotifier = new PushNotifier({ dataDir: path.dirname(defaultTlsDirectory()), log: this.log })
+    this.pushNotifier.init()
 
     const handler = (req, res) => {
       this.runOutsideHmr(() => this._handle(req, res)).catch(error => this._failRequest(res, error))
@@ -759,6 +765,28 @@ class PhoneRemoteServer {
       sessions,
       estimateNote: typeof value.estimateNote === 'string' ? value.estimateNote : '',
     })
+  }
+
+  async _pushSubscribe(req, res) {
+    if (!this.pushNotifier?.ready) throw httpError(503, '当前 DSH 未启用浏览器推送', 'push-unavailable')
+    const body = await this._readJson(req)
+    let count
+    try { count = this.pushNotifier.subscribe(body.subscription, { userAgent: String(req.headers['user-agent'] ?? '') }) }
+    catch (error) { throw httpError(400, errorMessage(error), 'push-subscription') }
+    this._sendJson(res, 200, { ok: true, subscriptions: count })
+  }
+
+  async _pushUnsubscribe(req, res) {
+    const body = await this._readJson(req)
+    const removed = this.pushNotifier?.unsubscribe(typeof body.endpoint === 'string' ? body.endpoint : '') || false
+    this._sendJson(res, 200, { ok: true, removed })
+  }
+
+  async _pushTest(res) {
+    if (!this.pushNotifier?.ready) throw httpError(503, '当前 DSH 未启用浏览器推送', 'push-unavailable')
+    let result
+    try { result = await this.pushNotifier.sendTest() } catch (error) { throw this._wrapServiceError(error) }
+    this._sendJson(res, 200, { ok: true, ...result })
   }
 
   _subagentSettingsState() {
@@ -970,6 +998,18 @@ class PhoneRemoteServer {
     return this.activeWs.size > 0 || (Date.now() - this.lastPhoneSeen < 5 * 60 * 1000)
   }
 
+  _phoneVisible() {
+    for (const ws of this.activeWs) {
+      if (ws.phoneVisible === true) return true
+    }
+    return false
+  }
+
+  _notifyPhone(payload) {
+    if (!this.pushNotifier?.ready || this._phoneVisible()) return
+    void this.pushNotifier.send(payload).catch(error => this.log(`推送通知失败：${errorMessage(error)}`))
+  }
+
   _finishApproval(record) {
     if (record.finished) return
     record.finished = true
@@ -1013,6 +1053,14 @@ class PhoneRemoteServer {
     this.pendingApprovals.set(id, record)
     if (request.signal) request.signal.addEventListener('abort', record.onAbort, { once: true })
     this._broadcastQuestionMessage({ t: 'approval-request', approval: this._publicApproval(record) })
+    const approvalDetail = record.displayReason || record.reason || ''
+    this._notifyPhone({
+      title: 'DSH 需要你的权限审批',
+      body: `${record.toolName || '工具'}${approvalDetail ? ` · ${approvalDetail}` : ''}`.replace(/\s+/g, ' ').slice(0, 180),
+      tag: `approval:${id}`,
+      url: `/#chat=${encodeURIComponent(sessionId)}`,
+      icon: '/icon-192.png',
+    })
     try {
       return await decisionPromise
     } finally {
@@ -1100,6 +1148,14 @@ class PhoneRemoteServer {
     else if (request.signal) request.signal.addEventListener('abort', record.onAbort, { once: true })
 
     this._broadcastQuestionMessage({ t: 'question-request', question: this._publicQuestion(record) })
+    const firstQuestion = questions[0]?.question ? String(questions[0].question).replace(/\s+/g, ' ').trim() : ''
+    this._notifyPhone({
+      title: 'DSH 有问题等你回答',
+      body: firstQuestion.slice(0, 180) || '点开查看问题',
+      tag: `question:${id}`,
+      url: `/#chat=${encodeURIComponent(sessionId)}`,
+      icon: '/icon-192.png',
+    })
 
     try {
       // Handle this one through the phone only. Calling the built-in Web UI's
@@ -1576,6 +1632,27 @@ class PhoneRemoteServer {
     if (pathname === '/api/token-ledger') {
       if (method !== 'GET') return this._methodNotAllowed(res, 'GET')
       await this._tokenLedgerInfo(res, url)
+      return
+    }
+
+    if (pathname === '/api/push/config') {
+      if (method !== 'GET') return this._methodNotAllowed(res, 'GET')
+      this._sendJson(res, 200, { ok: true, ...(this.pushNotifier?.config() || { enabled: false, publicKey: '', subscriptions: 0 }) })
+      return
+    }
+    if (pathname === '/api/push/subscribe') {
+      if (method !== 'POST') return this._methodNotAllowed(res, 'POST')
+      await this._pushSubscribe(req, res)
+      return
+    }
+    if (pathname === '/api/push/unsubscribe') {
+      if (method !== 'POST') return this._methodNotAllowed(res, 'POST')
+      await this._pushUnsubscribe(req, res)
+      return
+    }
+    if (pathname === '/api/push/test') {
+      if (method !== 'POST') return this._methodNotAllowed(res, 'POST')
+      await this._pushTest(res)
       return
     }
 
@@ -2289,16 +2366,78 @@ class PhoneRemoteServer {
     this._sendJson(res, 200, await this._readModelInfo(sc, sessionId))
   }
 
+  async _sessionAddress(sessionId) {
+    try {
+      const sc = this._sc()
+      const list = await sc.list({}, AbortSignal.timeout(5000))
+      const summary = (Array.isArray(list?.items) ? list.items : [])
+        .find(item => item && String(item.sessionId) === String(sessionId))
+      if (summary?.origin === 'subagent' && summary.parentSessionId != null) {
+        return {
+          kind: 'subagent',
+          parentSessionId: String(summary.parentSessionId),
+          childSessionId: String(sessionId),
+          mode: 'unknown',
+        }
+      }
+    } catch {}
+    return { kind: 'session', sessionId }
+  }
+
+  async _subagentSessionsFor(sessionId) {
+    const sc = this._sc()
+    let list
+    try { list = await sc.list({}, AbortSignal.timeout(15_000)) }
+    catch (error) { throw this._wrapServiceError(error) }
+    const summaries = Array.isArray(list?.items) ? list.items : []
+    const byParent = new Map()
+    for (const summary of summaries) {
+      if (!summary || summary.origin !== 'subagent' || summary.parentSessionId == null) continue
+      const parent = String(summary.parentSessionId)
+      if (!byParent.has(parent)) byParent.set(parent, [])
+      byParent.get(parent).push(summary)
+    }
+    const out = []
+    const seen = new Set([sessionId])
+    const queue = [{ id: sessionId, depth: 0 }]
+    while (queue.length > 0 && out.length < 200) {
+      const parent = queue.shift()
+      const children = byParent.get(parent.id) || []
+      for (const child of children) {
+        const id = String(child.sessionId ?? '')
+        if (!id || seen.has(id)) continue
+        seen.add(id)
+        const depth = parent.depth + 1
+        out.push({
+          sessionId: id,
+          parentSessionId: parent.id,
+          depth,
+          title: sessionTitleOf(child) || '',
+          updatedAt: Number(child.updatedAt ?? 0),
+          running: Boolean(child.running),
+          blank: Boolean(child.blank),
+          agentPreset: typeof child.agentPreset === 'string' ? child.agentPreset : '',
+        })
+        queue.push({ id, depth })
+      }
+    }
+    out.sort((left, right) => Number(right.updatedAt ?? 0) - Number(left.updatedAt ?? 0))
+    return out
+  }
+
   async _teamInfo(res, sessionId) {
     const teams = this.ctx.get('agentTeams')
     if (!teams?.isEnabled) throw httpError(503, '当前 DSH 未提供智能体团队服务', 'team-unavailable')
     const agent = await this._resolveSessionAgent(sessionId)
     let enabled
     let tasks = []
+    let subagents = []
     try {
       enabled = Boolean(teams.isEnabled(agent))
       if (Array.isArray(teams.listTasks)) tasks = teams.listTasks(agent)
     } catch (error) { throw this._wrapServiceError(error) }
+    try { subagents = await this._subagentSessionsFor(sessionId) }
+    catch (error) { this.log(`读取子智能体会话列表失败：${errorMessage(error)}`) }
     this._sendJson(res, 200, {
       enabled,
       tasks: (Array.isArray(tasks) ? tasks : []).slice(0, 100).map(task => ({
@@ -2309,6 +2448,7 @@ class PhoneRemoteServer {
         ready: Boolean(task.ready),
         description: String(task.description ?? '').slice(0, 600),
       })),
+      subagents,
     })
   }
 
@@ -2758,7 +2898,7 @@ class PhoneRemoteServer {
       throw httpError(400, 'beforeSeq 无效', 'bad-before-seq')
     }
     const request = {
-      address: { kind: 'session', sessionId },
+      address: await this._sessionAddress(sessionId),
       maxMessages: 80,
       turnWindow: { minMessages: 50, minTurns: 2 },
     }
@@ -2851,6 +2991,8 @@ class PhoneRemoteServer {
     let polling = false
     let currentStats = null
     let currentUsage = null
+    let currentTitle = ''
+    let lastAssistantText = ''
     let projectionWatcherStarted = false
 
     const send = payload => {
@@ -2877,7 +3019,12 @@ class PhoneRemoteServer {
     this.activeWs.add(ws)
     ws.on('close', cleanup)
     ws.on('error', cleanup)
-    // This channel is server-push only; ignore any client frames.
+    ws.on('message', raw => {
+      try {
+        const message = JSON.parse(String(raw))
+        if (message?.t === 'presence') ws.phoneVisible = message.visible === true
+      } catch {}
+    })
 
     heartbeatTimer = setInterval(() => {
       if (!closed && ws.readyState === WebSocket.OPEN) {
@@ -2951,7 +3098,7 @@ class PhoneRemoteServer {
       await pollState()
       try {
         for await (const frame of sc.follow({
-          address: { kind: 'session', sessionId },
+          address: await this._sessionAddress(sessionId),
           assistantStream: true,
           maxMessages: 120,
           turnWindow: { minMessages: 50, minTurns: 2 },
@@ -2966,6 +3113,8 @@ class PhoneRemoteServer {
             const projectionValues = frame.projections?.values ?? {}
             currentStats = normalizeSessionStats(projectionValues.sessionStats)
             currentUsage = normalizeTokenUsage(projectionValues.tokenUsage)
+            currentTitle = typeof projectionValues.title === 'string' ? projectionValues.title : ''
+            lastAssistantText = ''
             send({
               t: 'snapshot',
               header: {
@@ -2987,7 +3136,29 @@ class PhoneRemoteServer {
             startProjectionWatcher()
           } else if (frame?.type === 'event') {
             const event = normalizeEvent(frame.event)
-            if (event) send({ t: 'event', event })
+            if (event) {
+              send({ t: 'event', event })
+              if (event.type === 'title') currentTitle = event.title || currentTitle
+              if (event.type === 'assistant' && typeof event.text === 'string' && event.text.trim()) {
+                lastAssistantText = event.text.replace(/\s+/g, ' ').trim()
+              }
+              if (event.type === 'turn-end') {
+                const endedWithError = event.reasonKind === 'error'
+                const body = endedWithError
+                  ? `执行出错：${event.errorMessage || '未知错误'}`.slice(0, 180)
+                  : event.reasonKind === 'completed' && lastAssistantText
+                    ? lastAssistantText.slice(0, 180)
+                    : '本轮执行已结束。'
+                this._notifyPhone({
+                  title: currentTitle || 'DSH 回复完成',
+                  body,
+                  tag: `turn:${sessionId}`,
+                  url: `/#chat=${encodeURIComponent(sessionId)}`,
+                  icon: '/icon-192.png',
+                })
+                lastAssistantText = ''
+              }
+            }
           } else if (frame?.type === 'assistant-stream') {
             const streamFrame = normalizeAssistantFrame(frame.frame)
             if (streamFrame) send({ t: 'assistant-stream', frame: streamFrame })

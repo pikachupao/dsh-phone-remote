@@ -40,6 +40,7 @@ const state = {
   pluginsError: '',
   pluginsRequest: null,
   token: { data: null, loading: false, error: '', range: '30', request: null, seq: 0 },
+  push: { initialized: false, supported: false, enabled: false, busy: false, permission: 'default', registration: null, publicKey: '', localOnly: false },
 }
 
 const TOOL_LABELS = {
@@ -260,6 +261,11 @@ function handleAuthLost() {
   state.current = null
   state.bootstrapLoaded = false
   state.sessions = []
+  state.push.initialized = false
+  state.push.enabled = false
+  state.push.localOnly = false
+  try { localStorage.removeItem('dsh-phone-remote-notify') } catch {}
+  updateNotifyUi()
   disconnectStream()
   closeSheets()
   showView('login')
@@ -269,6 +275,19 @@ function handleAuthLost() {
 async function logout() {
   const confirmed = window.confirm('退出后，这台手机需要重新扫码才能连接。确定退出吗？')
   if (!confirmed) return
+  try {
+    const registration = state.push.registration || await navigator.serviceWorker.getRegistration().catch(() => null)
+    const subscription = registration ? await registration.pushManager.getSubscription().catch(() => null) : null
+    if (subscription) {
+      try { await api('/push/unsubscribe', { method: 'POST', body: { endpoint: subscription.endpoint } }) } catch {}
+      try { await subscription.unsubscribe() } catch {}
+    }
+  } catch {}
+  state.push.initialized = false
+  state.push.enabled = false
+  state.push.localOnly = false
+  try { localStorage.removeItem('dsh-phone-remote-notify') } catch {}
+  updateNotifyUi()
   try {
     await api('/auth/logout', { method: 'POST', body: {} })
   } catch (error) {
@@ -321,6 +340,7 @@ function updateDocumentTitle() {
 async function enterApp() {
   state.auth = true
   hideLoginError()
+  void initPushNotifications()
   showView('list')
   setListConnection('connecting')
   if (!state.bootstrapLoaded) renderSessionList()
@@ -785,6 +805,15 @@ function reconnectStream() {
   connectStream()
 }
 
+function sendSocketPresence(ws) {
+  if (!ws) return
+  try {
+    if (ws.readyState === WebSocket.OPEN) {
+      ws.send(JSON.stringify({ t: 'presence', visible: document.visibilityState === 'visible' }))
+    }
+  } catch {}
+}
+
 function connectStream() {
   const current = state.current
   if (!current || current.terminalError) return
@@ -801,6 +830,7 @@ function connectStream() {
     current.errors = 0
     updateConnectionBar()
     updateChatHeader()
+    sendSocketPresence(ws)
   }
   ws.onmessage = event => {
     if (state.current !== current || current.ws !== ws) return
@@ -1334,10 +1364,12 @@ function renderTeamSummary() {
   const current = state.current
   if (!summary || !current) return
   if (current.teamData) {
-    const count = current.teamData.tasks?.length || 0
-    summary.textContent = current.teamData.enabled
-      ? `已开启${count ? ` · 共享任务 ${count}` : ''}`
-      : '未开启'
+    const taskCount = current.teamData.tasks?.length || 0
+    const subagentCount = current.teamData.subagents?.length || 0
+    const bits = [current.teamData.enabled ? '已开启' : '未开启']
+    if (taskCount) bits.push(`共享任务 ${taskCount}`)
+    if (subagentCount) bits.push(`子智能体 ${subagentCount}`)
+    summary.textContent = bits.join(' · ')
   } else if (current.teamLoading) summary.textContent = '读取中…'
   else summary.textContent = current.teamError ? '读取失败，点击重试' : '读取中…'
 }
@@ -1355,6 +1387,7 @@ async function loadTeamState(current, { force = false } = {}) {
       current.teamData = {
         enabled: Boolean(data?.enabled),
         tasks: Array.isArray(data?.tasks) ? data.tasks : [],
+        subagents: Array.isArray(data?.subagents) ? data.subagents : [],
       }
       current.teamError = ''
       return current.teamData
@@ -1399,20 +1432,56 @@ function populateTeamSheet() {
   const list = $('#teamTaskList')
   const tasks = Array.isArray(current.teamData.tasks) ? current.teamData.tasks : []
   if (block) block.hidden = tasks.length === 0
-  if (!list) return
-  list.replaceChildren()
-  const labels = { pending: '待处理', in_progress: '进行中', completed: '已完成', deleted: '已删除' }
-  for (const task of tasks) {
-    const item = document.createElement('div')
-    item.className = 'team-task'
-    const subject = document.createElement('div')
-    subject.textContent = task.subject || task.id || '未命名任务'
-    const meta = document.createElement('div')
-    meta.className = 'team-task-meta'
-    meta.textContent = [labels[task.status] || task.status || '', task.ownerName || '', task.ready ? '可开始' : '']
-      .filter(Boolean).join(' · ')
-    item.append(subject, meta)
-    list.appendChild(item)
+  if (list) {
+    list.replaceChildren()
+    const labels = { pending: '待处理', in_progress: '进行中', completed: '已完成', deleted: '已删除' }
+    for (const task of tasks) {
+      const item = document.createElement('div')
+      item.className = 'team-task'
+      const subject = document.createElement('div')
+      subject.textContent = task.subject || task.id || '未命名任务'
+      const meta = document.createElement('div')
+      meta.className = 'team-task-meta'
+      meta.textContent = [labels[task.status] || task.status || '', task.ownerName || '', task.ready ? '可开始' : '']
+        .filter(Boolean).join(' · ')
+      item.append(subject, meta)
+      if (task.description && task.description !== task.subject) {
+        const details = document.createElement('details')
+        details.className = 'team-task-details'
+        const summary = document.createElement('summary')
+        summary.textContent = '详情'
+        const description = document.createElement('p')
+        description.textContent = task.description
+        details.append(summary, description)
+        item.appendChild(details)
+      }
+      list.appendChild(item)
+    }
+  }
+  const subagents = Array.isArray(current.teamData.subagents) ? current.teamData.subagents : []
+  const subagentBlock = $('#teamSubagentsBlock')
+  const subagentList = $('#teamSubagentList')
+  if (subagentBlock) subagentBlock.hidden = subagents.length === 0
+  if (subagentList) {
+    subagentList.replaceChildren()
+    for (const item of subagents) {
+      const button = document.createElement('button')
+      button.type = 'button'
+      button.className = 'team-task team-subagent'
+      button.dataset.subagentId = item.sessionId
+      const depth = Math.max(0, Number(item.depth) || 1) - 1
+      if (depth > 0) button.style.paddingLeft = `${9 + Math.min(depth, 5) * 11}px`
+      const title = document.createElement('span')
+      title.className = 'team-subagent-title'
+      title.textContent = `${depth > 0 ? '↳ ' : ''}${item.title || `子智能体 ${shortId(item.sessionId)}`}`
+      const meta = document.createElement('span')
+      meta.className = 'team-task-meta'
+      meta.textContent = [item.running ? '运行中' : '已结束', item.updatedAt ? formatRelative(item.updatedAt) : '', item.agentPreset || '']
+        .filter(Boolean).join(' · ')
+      button.append(title, meta)
+      button.setAttribute('aria-label', `打开子智能体会话 ${item.title || shortId(item.sessionId)}`)
+      subagentList.appendChild(button)
+    }
   }
 }
 
@@ -1814,6 +1883,13 @@ function handleServerMessage(message, current) {
           const summary = state.sessions.find(item => item.sessionId === message.question.sessionId)
           showToast(`「${sessionTitle(summary || {})}」有一个问题等你回答`)
         }
+        const questionText = message.question.questions?.[0]?.question || '点开查看问题'
+        void showLocalNotification({
+          title: 'DSH 有问题等你回答',
+          body: String(questionText).replace(/\s+/g, ' ').slice(0, 180),
+          tag: `question:${message.question.id}`,
+          url: `/#chat=${encodeURIComponent(message.question.sessionId)}`,
+        })
       }
       break
     case 'question-resolved':
@@ -1834,6 +1910,13 @@ function handleServerMessage(message, current) {
           const summary = state.sessions.find(item => item.sessionId === message.approval.sessionId)
           showToast(`「${sessionTitle(summary || {})}」有一个权限审批等你确认`)
         }
+        const approvalText = message.approval.displayReason || message.approval.reason || '点开查看审批原因'
+        void showLocalNotification({
+          title: 'DSH 需要你的权限审批',
+          body: `${message.approval.toolName || '工具'} · ${String(approvalText).replace(/\s+/g, ' ')}`.slice(0, 180),
+          tag: `approval:${message.approval.id}`,
+          url: `/#chat=${encodeURIComponent(message.approval.sessionId)}`,
+        })
       }
       break
     case 'approval-resolved':
@@ -1960,6 +2043,18 @@ function handleLiveEvent(event, current) {
   if (event.type === 'turn-end') {
     current.running = false
     current.stream = null
+    const lastAssistant = [...(current.entries || [])].reverse().find(entry => entry.kind === 'assistant' && entry.text)
+    const body = event.reasonKind === 'error'
+      ? `执行出错：${event.errorMessage || '未知错误'}`.slice(0, 180)
+      : lastAssistant?.text
+        ? String(lastAssistant.text).replace(/\s+/g, ' ').trim().slice(0, 180)
+        : '本轮执行已结束。'
+    void showLocalNotification({
+      title: current.title || 'DSH 回复完成',
+      body,
+      tag: `turn:${current.sessionId}`,
+      url: `/#chat=${encodeURIComponent(current.sessionId)}`,
+    })
   }
   if (event.type === 'title') updateChatHeader()
   syncTranscript(current, { forceBottom: event.type === 'user' })
@@ -3724,6 +3819,14 @@ function removeImage(index) {
   updateComposer()
 }
 
+function fileUploadStatusText(item) {
+  if (item.status === 'uploading') return `上传中 ${Math.max(0, Math.min(100, Math.round(Number(item.progress) || 0)))}%`
+  if (item.status === 'uploaded') return `已上传 · ${fileBytesLabel(item.uploadedBytes || item.size)}`
+  if (item.status === 'error') return '上传失败'
+  if (item.status === 'cancelled') return '已取消'
+  return fileBytesLabel(item.size)
+}
+
 function renderFilePreviews() {
   const container = $('#filePreviews')
   if (!container) return
@@ -3737,6 +3840,11 @@ function renderFilePreviews() {
   state.files.forEach((item, index) => {
     const chip = document.createElement('div')
     chip.className = 'file-preview'
+    chip.dataset.fileId = item.id || ''
+    chip.dataset.fileIndex = String(index)
+    chip.classList.toggle('is-uploading', item.status === 'uploading')
+    chip.classList.toggle('is-uploaded', item.status === 'uploaded')
+    chip.classList.toggle('is-error', item.status === 'error')
     const icon = document.createElement('span')
     icon.className = 'file-preview-icon'
     icon.textContent = fileKindTag(fileExtensionOf(item.name))
@@ -3747,38 +3855,170 @@ function renderFilePreviews() {
     name.textContent = item.name
     const size = document.createElement('span')
     size.className = 'file-preview-size'
-    size.textContent = fileBytesLabel(item.size)
+    size.textContent = fileUploadStatusText(item)
+    if (item.status === 'error' && item.error) size.title = item.error
     info.append(name, size)
+    if (item.status === 'uploading') {
+      const progress = document.createElement('span')
+      progress.className = 'file-preview-progress'
+      const bar = document.createElement('i')
+      bar.style.width = `${Math.max(0, Math.min(100, Math.round(Number(item.progress) || 0)))}%`
+      progress.appendChild(bar)
+      info.appendChild(progress)
+    }
+    const actions = document.createElement('span')
+    actions.className = 'file-preview-actions'
+    if (item.status === 'uploading') {
+      const cancel = document.createElement('button')
+      cancel.type = 'button'
+      cancel.className = 'file-preview-action'
+      cancel.dataset.fileAction = 'cancel'
+      cancel.dataset.fileIndex = String(index)
+      cancel.setAttribute('aria-label', `取消上传 ${item.name}`)
+      cancel.textContent = '取消'
+      actions.appendChild(cancel)
+    } else if (item.status === 'error' || item.status === 'cancelled') {
+      const retry = document.createElement('button')
+      retry.type = 'button'
+      retry.className = 'file-preview-action'
+      retry.dataset.fileAction = 'retry'
+      retry.dataset.fileIndex = String(index)
+      retry.setAttribute('aria-label', `重试上传 ${item.name}`)
+      retry.textContent = '重试'
+      actions.appendChild(retry)
+    }
     const remove = document.createElement('button')
     remove.type = 'button'
     remove.className = 'file-preview-remove'
+    remove.dataset.fileAction = 'remove'
     remove.dataset.fileIndex = String(index)
     remove.setAttribute('aria-label', `移除文件 ${item.name}`)
     remove.textContent = '×'
-    chip.append(icon, info, remove)
+    actions.appendChild(remove)
+    chip.append(icon, info, actions)
     container.appendChild(chip)
   })
 }
 
+function updateFileUploadProgress(item) {
+  const chip = $$('#filePreviews .file-preview').find(node => node.dataset.fileId === item.id)
+  if (!chip) return
+  const percent = Math.max(0, Math.min(100, Math.round(Number(item.progress) || 0)))
+  const bar = chip.querySelector('.file-preview-progress > i')
+  if (bar) bar.style.width = `${percent}%`
+  const label = chip.querySelector('.file-preview-size')
+  if (label) label.textContent = `上传中 ${percent}%`
+}
+
 function removeFile(index) {
+  const item = state.files[index]
+  if (item?.xhr) { try { item.xhr.abort() } catch {} }
   state.files.splice(index, 1)
   renderFilePreviews()
   updateComposer()
 }
 
-async function uploadFileAttachment(current, item) {
-  const response = await fetch(`/api/sessions/${encodeURIComponent(current.sessionId)}/upload?name=${encodeURIComponent(item.name)}`, {
-    method: 'POST',
-    headers: {
-      'x-phone-remote': '1',
-      'content-type': item.file?.type || 'application/octet-stream',
-    },
-    body: item.file,
+function cancelFileUpload(index) {
+  const item = state.files[index]
+  if (!item?.xhr) return
+  try { item.xhr.abort() } catch {}
+}
+
+async function retryFileUpload(index) {
+  const current = state.current
+  const item = state.files[index]
+  if (!current || !item || state.submitting) return
+  state.submitting = true
+  updateComposer()
+  try {
+    await uploadFileAttachment(current, item)
+    if (state.current === current) showToast(`${item.name} 已上传`)
+  } catch (error) {
+    if (error?.name !== 'AbortError') showToast(error.message || '上传失败')
+  } finally {
+    state.submitting = false
+    if (state.current === current) { renderFilePreviews(); updateComposer() }
+  }
+}
+
+function uploadFileAttachment(current, item) {
+  return new Promise((resolve, reject) => {
+    if (!item?.file) { reject(new Error('文件已不可用，请重新选择')); return }
+    item.status = 'uploading'
+    item.progress = 0
+    item.error = ''
+    item.receiptId = null
+    item.uploadedBytes = 0
+    renderFilePreviews()
+    updateComposer()
+    const xhr = new XMLHttpRequest()
+    item.xhr = xhr
+    xhr.open('POST', `/api/sessions/${encodeURIComponent(current.sessionId)}/upload?name=${encodeURIComponent(item.name)}`)
+    xhr.setRequestHeader('x-phone-remote', '1')
+    xhr.setRequestHeader('content-type', item.file?.type || 'application/octet-stream')
+    xhr.upload.onprogress = event => {
+      if (item.xhr !== xhr || !event.lengthComputable || !event.total) return
+      item.progress = Math.max(0, Math.min(100, (event.loaded / event.total) * 100))
+      updateFileUploadProgress(item)
+    }
+    xhr.onload = () => {
+      if (item.xhr !== xhr) return
+      item.xhr = null
+      let data = null
+      try { data = JSON.parse(xhr.responseText || '{}') } catch {}
+      if (xhr.status < 200 || xhr.status >= 300) {
+        const error = new Error(data?.error?.message || `文件上传失败（${xhr.status}）`)
+        error.status = xhr.status
+        if (data?.error?.code) error.code = data.error.code
+        item.status = 'error'
+        item.error = error.message
+        renderFilePreviews()
+        reject(error)
+        return
+      }
+      if (!data?.receiptId) {
+        const error = new Error('文件上传失败：没有回执')
+        item.status = 'error'
+        item.error = error.message
+        renderFilePreviews()
+        reject(error)
+        return
+      }
+      item.status = 'uploaded'
+      item.progress = 100
+      item.receiptId = data.receiptId
+      item.uploadedBytes = Number(data.file?.bytes) || item.size
+      item.error = ''
+      renderFilePreviews()
+      resolve(data)
+    }
+    xhr.onerror = () => {
+      if (item.xhr !== xhr) return
+      item.xhr = null
+      item.status = 'error'
+      item.error = '网络错误，请稍后重试'
+      renderFilePreviews()
+      reject(new Error('文件上传失败：网络错误'))
+    }
+    xhr.onabort = () => {
+      if (item.xhr !== xhr) return
+      item.xhr = null
+      item.status = 'cancelled'
+      item.progress = 0
+      renderFilePreviews()
+      const error = new Error('已取消上传')
+      error.name = 'AbortError'
+      reject(error)
+    }
+    try { xhr.send(item.file) }
+    catch (error) {
+      item.xhr = null
+      item.status = 'error'
+      item.error = error?.message || '网络错误'
+      renderFilePreviews()
+      reject(new Error(item.error))
+    }
   })
-  if (!response.ok) throw await fileResponseError(response, '文件上传失败')
-  const data = await response.json()
-  if (!data?.receiptId) throw new Error('文件上传失败：没有回执')
-  return data
 }
 
 let pickedFileSeq = 0
@@ -3804,6 +4044,12 @@ async function handlePickedFiles(files) {
           name: String(file.name || '文件').slice(0, 240),
           size: Number(file.size) || 0,
           file,
+          status: 'pending',
+          progress: 0,
+          error: '',
+          receiptId: null,
+          uploadedBytes: 0,
+          xhr: null,
         })
       }
       if (others.length > room) showToast('一次最多添加 10 个文件')
@@ -3959,8 +4205,20 @@ async function sendMessage() {
     const uploadedFiles = []
     for (const item of files) {
       if (state.current !== current) return
+      if (item.status === 'uploaded' && item.receiptId) {
+        uploadedFiles.push({ receiptId: item.receiptId, file: { name: item.name, bytes: item.uploadedBytes || item.size } })
+        continue
+      }
       showToast(`正在上传 ${item.name}…`)
-      uploadedFiles.push(await uploadFileAttachment(current, item))
+      try {
+        uploadedFiles.push(await uploadFileAttachment(current, item))
+      } catch (error) {
+        if (error?.name === 'AbortError') {
+          showToast(`已取消上传 ${item.name}`)
+          return
+        }
+        throw error
+      }
     }
     if (state.current !== current) return
 
@@ -4008,6 +4266,7 @@ async function sendMessage() {
     showToast(error.message || '发送失败')
   } finally {
     state.submitting = false
+    renderFilePreviews()
     updateComposer()
   }
 }
@@ -4973,6 +5232,184 @@ function renderTokenView() {
 }
 
 // ---------------------------------------------------------------------------
+// Browser notifications (Web Push through a service worker)
+// ---------------------------------------------------------------------------
+
+function withTimeout(promise, ms, message) {
+  return new Promise((resolve, reject) => {
+    const timer = setTimeout(() => reject(new Error(message || '操作超时')), ms)
+    Promise.resolve(promise).then(value => { clearTimeout(timer); resolve(value) }, error => { clearTimeout(timer); reject(error) })
+  })
+}
+
+function urlBase64ToUint8Array(value) {
+  const padding = '='.repeat((4 - String(value).length % 4) % 4)
+  const base64 = (String(value) + padding).replace(/-/g, '+').replace(/_/g, '/')
+  const raw = atob(base64)
+  const bytes = new Uint8Array(raw.length)
+  for (let i = 0; i < raw.length; i += 1) bytes[i] = raw.charCodeAt(i)
+  return bytes
+}
+
+function updateNotifyUi() {
+  const push = state.push
+  const button = $('#notifyBtn')
+  if (button) {
+    button.hidden = !push.supported
+    button.classList.toggle('is-on', Boolean(push.enabled))
+    button.setAttribute('aria-pressed', String(Boolean(push.enabled)))
+    const label = push.busy ? '正在处理通知设置' : push.enabled ? '关闭通知' : '开启通知'
+    button.setAttribute('aria-label', label)
+    button.title = label
+  }
+  const summary = $('#menuNotifySummary')
+  if (summary) {
+    summary.textContent = !push.supported
+      ? '当前浏览器不支持通知'
+      : push.busy ? '处理中…' : push.enabled
+        ? (push.localOnly ? '已开启（页面保持打开时）' : '已开启，后台会提醒')
+        : '未开启'
+  }
+}
+
+async function initPushNotifications() {
+  const push = state.push
+  if (push.initialized) return
+  push.initialized = true
+  if (!('serviceWorker' in navigator) || !('PushManager' in window) || !('Notification' in window)) {
+    push.supported = false
+    updateNotifyUi()
+    return
+  }
+  try {
+    const config = await api('/push/config')
+    if (!config?.enabled || !config.publicKey) {
+      push.supported = false
+      updateNotifyUi()
+      return
+    }
+    push.supported = true
+    push.publicKey = String(config.publicKey)
+    push.permission = Notification.permission
+    const registration = await navigator.serviceWorker.register('/sw.js', { scope: '/' })
+    push.registration = await navigator.serviceWorker.ready.catch(() => registration)
+    let subscription = null
+    try { subscription = await push.registration.pushManager.getSubscription() } catch {}
+    if (subscription && Notification.permission === 'granted') {
+      push.enabled = true
+      push.localOnly = false
+      // Re-sync an existing browser subscription: it may have been removed by
+      // a key rotation while the browser still holds it.
+      try { await api('/push/subscribe', { method: 'POST', body: { subscription: subscription.toJSON() } }) } catch {}
+    } else if (Notification.permission === 'granted' && localStorage.getItem('dsh-phone-remote-notify') === '1') {
+      // Permission survived but the browser push service did not. Keep the
+      // page-open notification mode meaningful across reloads.
+      push.enabled = true
+      push.localOnly = true
+    }
+  } catch (error) {
+    push.initialized = false
+    push.permission = 'default'
+    console.warn('初始化通知失败', error)
+  }
+  updateNotifyUi()
+}
+
+async function showLocalNotification({ title, body, tag, url }) {
+  const push = state.push
+  if (!push.enabled || !push.localOnly) return
+  if (document.visibilityState === 'visible') return
+  try {
+    let registration = push.registration
+    if (!registration) registration = await navigator.serviceWorker.getRegistration()
+    if (registration?.showNotification) {
+      await registration.showNotification(title || 'DSH 手机遥控', {
+        body: body || '',
+        icon: '/icon-192.png',
+        badge: '/icon-192.png',
+        ...(tag ? { tag, renotify: true } : {}),
+        data: { url: url || '/' },
+      })
+    } else if (Notification.permission === 'granted') {
+      new Notification(title || 'DSH 手机遥控', { body: body || '', icon: '/icon-192.png', ...(tag ? { tag } : {}), data: { url: url || '/' } })
+    }
+  } catch {}
+}
+
+async function togglePushNotifications() {
+  const push = state.push
+  if (push.busy) return
+  if (!push.supported) {
+    showToast('当前浏览器不支持通知；iPhone 可先添加到主屏幕再开启')
+    return
+  }
+  push.busy = true
+  updateNotifyUi()
+  try {
+    if (push.enabled) {
+      const registration = push.registration || await navigator.serviceWorker.getRegistration()
+      const subscription = registration ? await registration.pushManager.getSubscription() : null
+      if (subscription) {
+        try { await api('/push/unsubscribe', { method: 'POST', body: { endpoint: subscription.endpoint } }) } catch {}
+        try { await subscription.unsubscribe() } catch {}
+      }
+      push.enabled = false
+      push.localOnly = false
+      try { localStorage.removeItem('dsh-phone-remote-notify') } catch {}
+      showToast('通知已关闭')
+      return
+    }
+    let permission = Notification.permission
+    if (permission !== 'granted') permission = await Notification.requestPermission()
+    push.permission = permission
+    if (permission !== 'granted') {
+      showToast(permission === 'denied' ? '通知权限已被浏览器拒绝，请在站点设置中允许通知' : '没有获得通知权限')
+      return
+    }
+    const registration = push.registration || await navigator.serviceWorker.register('/sw.js', { scope: '/' })
+    push.registration = await navigator.serviceWorker.ready.catch(() => registration)
+    // From this point on, page-open notifications work without any push
+    // service. Web Push is an optional upgrade for background delivery.
+    push.enabled = true
+    push.localOnly = true
+    try { localStorage.setItem('dsh-phone-remote-notify', '1') } catch {}
+    updateNotifyUi()
+    let pushWorked = false
+    try {
+      const config = await api('/push/config')
+      if (!config?.enabled || !config.publicKey) throw new Error('当前 DSH 未启用浏览器推送')
+      push.publicKey = String(config.publicKey)
+      let subscription = await push.registration.pushManager.getSubscription()
+      if (!subscription) {
+        subscription = await withTimeout(push.registration.pushManager.subscribe({
+          userVisibleOnly: true,
+          applicationServerKey: urlBase64ToUint8Array(push.publicKey),
+        }), 10000, '浏览器推送服务响应超时')
+      }
+      await api('/push/subscribe', { method: 'POST', body: { subscription: subscription.toJSON() } })
+      push.localOnly = false
+      pushWorked = true
+      try { await api('/push/test', { method: 'POST', body: {} }) } catch {}
+    } catch (pushError) {
+      // Keep page-open notifications enabled. This is the useful fallback
+      // where the browser push service is unavailable (e.g. some networks or
+      // non-installed mobile browsers).
+      console.warn('浏览器后台推送不可用，使用页面内通知', pushError)
+    }
+    showToast(pushWorked ? '通知已开启，已发送测试通知' : '已开启页面通知；浏览器后台推送不可用，页面保持打开时仍会提醒')
+  } catch (error) {
+    let message = error.message || '设置通知失败'
+    if (/push service|permission|not allowed|denied/i.test(message)) {
+      message += '；如果使用 iPhone，请先把页面添加到主屏幕再开启通知'
+    }
+    showToast(message)
+  } finally {
+    push.busy = false
+    updateNotifyUi()
+  }
+}
+
+// ---------------------------------------------------------------------------
 // Sheets and events
 // ---------------------------------------------------------------------------
 
@@ -5052,6 +5489,7 @@ function installEvents() {
   })
   $('#loginForm').addEventListener('submit', submitLogin)
   $('#refreshBtn').addEventListener('click', () => { void refreshBootstrap(true) })
+  $('#notifyBtn').addEventListener('click', () => { void togglePushNotifications() })
   $('#pluginsBtn').addEventListener('click', openPluginsView)
   $('#pluginsCloseBtn').addEventListener('click', closePluginsView)
   $('#pluginsRefreshBtn').addEventListener('click', () => { void loadPlugins(true) })
@@ -5130,10 +5568,17 @@ function installEvents() {
   $('#menuTeamBtn').addEventListener('click', () => { void openTeamSheet() })
   $('#menuSubagentBtn').addEventListener('click', () => { void openSubagentSheet() })
   $('#menuTokenBtn').addEventListener('click', () => { closeSheets(); openTokenView() })
+  $('#menuNotifyBtn').addEventListener('click', () => { closeSheets(); void togglePushNotifications() })
   $('#teamCancelBtn').addEventListener('click', closeSheets)
   $('#teamApplyBtn').addEventListener('click', () => { void applyTeamSetting() })
   $('#subagentCancelBtn').addEventListener('click', closeSheets)
   $('#subagentApplyBtn').addEventListener('click', () => { void applySubagentSettings() })
+  $('#teamSubagentList').addEventListener('click', event => {
+    const button = event.target.closest('[data-subagent-id]')
+    if (!button) return
+    closeSheets()
+    void enterChat(button.dataset.subagentId, { pushState: true })
+  })
   $('#permissionSelect').addEventListener('change', () => {
     hidePermissionError()
     updatePermissionDescription()
@@ -5248,9 +5693,12 @@ function installEvents() {
     event.target.value = ''
   })
   $('#filePreviews').addEventListener('click', event => {
-    const button = event.target.closest('[data-file-index]')
+    const button = event.target.closest('[data-file-action]')
     if (!button) return
-    removeFile(Number(button.dataset.fileIndex))
+    const index = Number(button.dataset.fileIndex)
+    if (button.dataset.fileAction === 'remove') removeFile(index)
+    else if (button.dataset.fileAction === 'cancel') cancelFileUpload(index)
+    else if (button.dataset.fileAction === 'retry') void retryFileUpload(index)
   })
   $('#imagePreviews').addEventListener('click', event => {
     const button = event.target.closest('[data-image-index]')
@@ -5272,6 +5720,7 @@ function installEvents() {
   })
   window.addEventListener('popstate', () => { void handlePopState() })
   document.addEventListener('visibilitychange', () => {
+    if (state.current?.ws) sendSocketPresence(state.current.ws)
     if (document.hidden) return
     if (state.auth && state.view === 'list') void refreshBootstrap(false)
     if (state.auth && state.view === 'chat' && state.current && !state.current.terminalError) {

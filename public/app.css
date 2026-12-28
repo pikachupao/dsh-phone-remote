@@ -482,6 +482,12 @@ code {
   opacity: 0.4;
 }
 
+.icon-btn.is-on {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+
 .icon-btn.accent {
   border-color: transparent;
   background: linear-gradient(135deg, var(--accent), var(--accent-deep));
@@ -2347,6 +2353,13 @@ code {
   line-height: 1.3;
 }
 
+.file-preview-actions {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 1px;
+}
+
 .file-preview-remove {
   flex: none;
   width: 30px;
@@ -2359,6 +2372,59 @@ code {
   font-size: 17px;
   line-height: 1;
   cursor: pointer;
+}
+
+.file-preview-action {
+  flex: none;
+  min-height: 28px;
+  padding: 2px 5px;
+  border: 0;
+  border-radius: 7px;
+  background: transparent;
+  color: var(--accent);
+  font: inherit;
+  font-size: 11px;
+  font-weight: 650;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.file-preview-action:focus-visible,
+.file-preview-remove:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+
+.file-preview.is-error {
+  border-color: color-mix(in srgb, var(--danger) 55%, var(--line));
+}
+
+.file-preview.is-error .file-preview-size,
+.file-preview.is-error .file-preview-action {
+  color: var(--danger);
+}
+
+.file-preview.is-uploaded .file-preview-size {
+  color: var(--success);
+}
+
+.file-preview-progress {
+  display: block;
+  width: 100%;
+  height: 3px;
+  margin-top: 3px;
+  overflow: hidden;
+  border-radius: 999px;
+  background: var(--line);
+}
+
+.file-preview-progress > i {
+  display: block;
+  height: 100%;
+  width: 0;
+  border-radius: inherit;
+  background: var(--accent);
+  transition: width 0.12s linear;
 }
 
 .image-previews {
@@ -2572,6 +2638,56 @@ code {
   margin-top: 2px;
   color: var(--muted);
   font-size: 10.5px;
+}
+
+button.team-task {
+  width: 100%;
+  font: inherit;
+  color: var(--text);
+  text-align: left;
+  cursor: pointer;
+}
+
+button.team-task:hover {
+  border-color: var(--line-strong);
+  background: var(--surface-2);
+}
+
+button.team-task:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+
+.team-subagent-title {
+  display: block;
+  font-size: 12px;
+  font-weight: 600;
+  line-height: 1.45;
+  overflow-wrap: anywhere;
+}
+
+.team-subagent .team-task-meta {
+  display: block;
+}
+
+.team-task-details {
+  margin-top: 5px;
+  color: var(--muted);
+  font-size: 11px;
+  line-height: 1.5;
+}
+
+.team-task-details summary {
+  color: var(--accent);
+  cursor: pointer;
+  font-size: 11px;
+  font-weight: 600;
+}
+
+.team-task-details p {
+  margin: 5px 0 0;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
 }
 
 .subagent-model-list {

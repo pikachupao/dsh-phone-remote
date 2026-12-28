@@ -12,6 +12,10 @@ cookies as passwords.
   first launch.
 - If a pairing link leaks, open the local pairing page (`http://127.0.0.1:8788/pair`)
   and rotate the key. Every paired device is signed out immediately.
+- Browser-push VAPID keys and subscription records live under
+  `$DSH_HOME/phone-remote/` with owner-only permissions. They are runtime
+  secrets and are never committed. Rotating the access key clears all push
+  subscriptions.
 - Expose only the HTTPS port (8787 by default) on the public internet. Never
   forward the local pairing pages (`8788`, `/pair`, `/api/local/*`).
 - The in-app sidebar reads pairing data from the DSH Web origin's
