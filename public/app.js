@@ -39,6 +39,7 @@ const state = {
   pluginsLoading: false,
   pluginsError: '',
   pluginsRequest: null,
+  token: { data: null, loading: false, error: '', range: '30', request: null, seq: 0 },
 }
 
 const TOOL_LABELS = {
@@ -298,6 +299,8 @@ async function logout() {
 function showView(name) {
   const pluginsView = $('#pluginsView')
   if (pluginsView && !pluginsView.hidden) closePluginsView()
+  const tokenView = $('#tokenView')
+  if (tokenView && !tokenView.hidden) closeTokenView()
   state.view = name
   $('#loginView').hidden = name !== 'login'
   $('#listView').hidden = name !== 'list'
@@ -4758,6 +4761,7 @@ async function loadPlugins(force = false) {
 function openPluginsView() {
   if (!state.auth) return
   closeSheets()
+  closeTokenView()
   $('#pluginsSearch').value = ''
   $('#pluginsView').hidden = false
   document.body.classList.add('plugins-open')
@@ -4769,6 +4773,203 @@ function closePluginsView() {
   const view = $('#pluginsView')
   if (view) view.hidden = true
   document.body.classList.remove('plugins-open')
+}
+
+// ---------------------------------------------------------------------------
+// Token ledger — compact mobile summary from the dsh-token-ledger plugin
+// ---------------------------------------------------------------------------
+
+function tokenRangeLabel(range) {
+  if (range === 'all' || range === 0) return '全部'
+  const days = Number(range) || 30
+  return `近 ${days} 天`
+}
+
+function tokenRangeDates(range) {
+  if (!range || !range.from || !range.to) return '全部历史'
+  return `${range.from} → ${range.to}`
+}
+
+function formatTokenInteger(value) {
+  const n = Math.round(Number(value) || 0)
+  try { return n.toLocaleString('en-US') } catch { return String(n) }
+}
+
+function formatTokenMoney(value, symbol = '¥') {
+  const n = Number(value) || 0
+  try {
+    return `${symbol}${n.toLocaleString('zh-CN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`
+  } catch {
+    return `${symbol}${n.toFixed(2)}`
+  }
+}
+
+function openTokenView() {
+  if (!state.auth) return
+  closeSheets()
+  closePluginsView()
+  const view = $('#tokenView')
+  if (!view) return
+  view.hidden = false
+  document.body.classList.add('plugins-open')
+  document.title = 'Token 计费 · DSH 遥控'
+  renderTokenView()
+  void loadTokenLedger(true)
+}
+
+function closeTokenView() {
+  const view = $('#tokenView')
+  if (!view || view.hidden) return
+  view.hidden = true
+  if ($('#pluginsView')?.hidden !== false) document.body.classList.remove('plugins-open')
+  updateDocumentTitle()
+}
+
+async function loadTokenLedger(force = false) {
+  const token = state.token
+  if (token.request && !force) return token.request
+  const seq = ++token.seq
+  token.loading = true
+  token.error = ''
+  if (!$('#tokenView').hidden) renderTokenView()
+  const request = (async () => {
+    try {
+      const data = await api(`/token-ledger?days=${encodeURIComponent(token.range)}`)
+      if (seq !== token.seq) return
+      token.data = data
+      token.error = ''
+    } catch (error) {
+      if (seq !== token.seq) return
+      token.error = error.message || '读取 Token 计费失败'
+    } finally {
+      if (seq === token.seq) {
+        token.loading = false
+        token.request = null
+        if (!$('#tokenView').hidden) renderTokenView()
+      }
+    }
+  })()
+  token.request = request
+  return request
+}
+
+function renderTokenView() {
+  const view = $('#tokenView')
+  const body = $('#tokenBody')
+  if (!view || !body || view.hidden) return
+  const token = state.token
+  const meta = $('#tokenMeta')
+  for (const button of $$('#tokenRange [data-token-range]')) {
+    const active = button.dataset.tokenRange === String(token.range)
+    button.classList.toggle('is-active', active)
+    button.setAttribute('aria-pressed', String(active))
+  }
+  body.setAttribute('aria-busy', token.loading ? 'true' : 'false')
+  const data = token.data
+
+  if (!data) {
+    if (token.loading) {
+      meta.textContent = '读取中…'
+      body.innerHTML = '<div class="token-state"><span class="token-spinner" aria-hidden="true"></span><span>正在读取 Token 计费数据…</span></div>'
+    } else if (token.error) {
+      meta.textContent = '读取失败'
+      body.innerHTML = `<div class="token-state token-state-error" role="alert"><strong>读取 Token 计费失败</strong><span>${esc(token.error)}</span><button class="token-retry-btn" type="button" data-token-retry>重试</button></div>`
+    } else {
+      meta.textContent = ''
+      body.innerHTML = '<div class="token-state">点击刷新读取 Token 计费数据。</div>'
+    }
+    return
+  }
+
+  const totals = data.totals || {}
+  const coverage = data.coverage || {}
+  const range = data.range || {}
+  const symbol = data.currencySymbol || '¥'
+  const modelGroups = Array.isArray(data.groups) ? data.groups : []
+  const sessions = Array.isArray(data.sessions) ? data.sessions : []
+  const folded = Number(coverage.folded) || 0
+  const totalCreations = Number(coverage.total) || 0
+  const missing = Number(coverage.missing) || 0
+  const metaParts = []
+  if (data.generatedAt) metaParts.push(`更新于 ${formatClock(data.generatedAt)}`)
+  if (totalCreations > 0) metaParts.push(`已统计 ${folded}/${totalCreations} 个会话`)
+  meta.textContent = token.loading ? '正在刷新…' : metaParts.join(' · ') || ''
+
+  const estInput = Number(totals.estimatedInputTokens) || 0
+  const estOutput = Number(totals.estimatedOutputTokens) || 0
+  const estCache = Number(totals.estimatedCacheReadTokens) || 0
+  const estimatedTotal = estInput + estOutput + estCache
+  const stats = [
+    { label: '输入 Token', value: formatTokenCount(totals.inputTokens), sub: estInput > 0 ? `其中估算 ${formatTokenCount(estInput)}` : '' },
+    { label: '输出 Token', value: formatTokenCount(totals.outputTokens), sub: estOutput > 0 ? `其中估算 ${formatTokenCount(estOutput)}` : '' },
+    { label: '缓存读 Token', value: formatTokenCount(totals.cacheReadTokens), sub: estCache > 0 ? `其中估算 ${formatTokenCount(estCache)}` : (Number(totals.cacheWriteTokens) > 0 ? `缓存写 ${formatTokenCount(totals.cacheWriteTokens)}` : '') },
+    { label: '调用次数', value: formatTokenInteger(totals.calls), sub: Number(totals.reasoningTokens) > 0 ? `推理 ${formatTokenCount(totals.reasoningTokens)}` : '' },
+  ]
+  let html = ''
+  if (token.error) {
+    html += `<div class="token-error-row" role="alert"><span>${esc(token.error)}</span><button class="token-retry-btn" type="button" data-token-retry>重试</button></div>`
+  }
+  html += `
+    <section class="token-hero">
+      <div class="token-hero-top">
+        <div>
+          <p class="eyebrow">TOTAL SPEND</p>
+          <p class="token-total">${esc(formatTokenMoney(totals.cost, symbol))}</p>
+          <p class="token-date-range">${esc(tokenRangeDates(range))}</p>
+        </div>
+        <span class="token-range-badge">${esc(tokenRangeLabel(range.days))}</span>
+      </div>
+      <div class="token-breakdown">
+        <span>输入 ${esc(formatTokenMoney(totals.inputCost, symbol))}</span>
+        <span>输出 ${esc(formatTokenMoney(totals.outputCost, symbol))}</span>
+        <span>缓存读 ${esc(formatTokenMoney(totals.cacheReadCost, symbol))}</span>
+      </div>
+    </section>`
+  if (Number(totals.calls) === 0) {
+    html += '<div class="token-empty">这个时间范围内没有 Token 计费记录。</div>'
+  }
+  html += `<section class="token-stats" aria-label="Token 用量摘要">${stats.map(stat => `
+    <div class="token-stat">
+      <div class="token-stat-label">${esc(stat.label)}</div>
+      <div class="token-stat-value">${esc(stat.value)}</div>
+      ${stat.sub ? `<div class="token-stat-sub">${esc(stat.sub)}</div>` : ''}
+    </div>`).join('')}
+  </section>`
+  if (totalCreations > 0) {
+    html += `<p class="token-coverage">已统计 <strong>${esc(formatTokenInteger(folded))}</strong> / ${esc(formatTokenInteger(totalCreations))} 个会话${missing > 0 ? `，还有 ${esc(formatTokenInteger(missing))} 个尚未纳入` : ''}。</p>`
+  }
+
+  if (modelGroups.length > 0) {
+    html += `<div class="token-section-head"><h3>按模型分账</h3><span>按花费排序 · ${modelGroups.length} 项</span></div>`
+    html += modelGroups.map(group => `
+      <article class="token-model">
+        <div class="token-model-head">
+          <span class="token-model-name">${esc(group.label || group.key || '未知模型')}</span>
+          <span class="token-model-cost">${esc(formatTokenMoney(group.costTotal, symbol))}</span>
+        </div>
+        <p class="token-model-meta">${esc(formatTokenCount(group.inputTokens))} 输入 · ${esc(formatTokenCount(group.outputTokens))} 输出 · ${esc(formatTokenCount(group.cacheReadTokens))} 缓存读</p>
+        <p class="token-model-meta">${esc(formatTokenInteger(group.calls))} 次调用 · ${esc(formatTokenInteger(group.sessionCount))} 个会话</p>
+      </article>`).join('')
+  }
+
+  if (sessions.length > 0) {
+    html += `<div class="token-section-head"><h3>会话花费</h3><span>范围里最近的会话</span></div>`
+    html += `<div class="token-session-list">${sessions.map(session => `
+      <article class="token-session">
+        <div class="token-session-top">
+          <span class="token-session-title">${esc(session.title || '未命名会话')}</span>
+          <span class="token-session-cost">${esc(formatTokenMoney(session.costTotal, symbol))}</span>
+        </div>
+        <p class="token-session-meta">${esc(formatTokenCount(session.inputTokens))} 输入 · ${esc(formatTokenCount(session.outputTokens))} 输出 · ${esc(formatTokenInteger(session.calls))} 次 · ${esc(formatRelative(session.updatedAt))}</p>
+      </article>`).join('')}</div>`
+  }
+
+  const notes = []
+  if (estimatedTotal > 0) notes.push('带「估算」的 token 是供应商未回传 usage 时的估算值，不是账单真值。')
+  if (data.estimateNote) notes.push(String(data.estimateNote))
+  if (notes.length) html += `<div class="token-notes">${notes.map(note => `<p>${esc(note)}</p>`).join('')}</div>`
+  html += '<p class="token-source">数据来自桌面端 Token 计费插件 dsh-token-ledger（只读摘要）；统计口径与单价以桌面端设置为准。</p>'
+  body.innerHTML = html
 }
 
 // ---------------------------------------------------------------------------
@@ -4858,6 +5059,20 @@ function installEvents() {
   $('#pluginsBody').addEventListener('click', event => {
     if (event.target.closest('[data-plugins-retry]')) void loadPlugins(true)
   })
+  $('#tokenEntryBtn').addEventListener('click', openTokenView)
+  $('#tokenCloseBtn').addEventListener('click', closeTokenView)
+  $('#tokenRefreshBtn').addEventListener('click', () => { void loadTokenLedger(true) })
+  $('#tokenRange').addEventListener('click', event => {
+    const button = event.target.closest('[data-token-range]')
+    if (!button || state.token.range === button.dataset.tokenRange) return
+    state.token.range = button.dataset.tokenRange
+    state.token.data = null
+    state.token.error = ''
+    void loadTokenLedger(true)
+  })
+  $('#tokenBody').addEventListener('click', event => {
+    if (event.target.closest('[data-token-retry]')) void loadTokenLedger(true)
+  })
   $('#queueList').addEventListener('click', event => {
     const button = event.target.closest('[data-queue-action]')
     if (!button) return
@@ -4914,6 +5129,7 @@ function installEvents() {
   })
   $('#menuTeamBtn').addEventListener('click', () => { void openTeamSheet() })
   $('#menuSubagentBtn').addEventListener('click', () => { void openSubagentSheet() })
+  $('#menuTokenBtn').addEventListener('click', () => { closeSheets(); openTokenView() })
   $('#teamCancelBtn').addEventListener('click', closeSheets)
   $('#teamApplyBtn').addEventListener('click', () => { void applyTeamSetting() })
   $('#subagentCancelBtn').addEventListener('click', closeSheets)

@@ -33,7 +33,7 @@ import {
 
 const PUBLIC_DIR = fileURLToPath(new URL('../public/', import.meta.url))
 const PACKAGE_DIR = fileURLToPath(new URL('../', import.meta.url))
-const VERSION = '0.3.0'
+const VERSION = '0.3.1'
 
 function defaultTlsDirectory() {
   return path.join(process.env.DSH_HOME || path.join(os.homedir(), '.dsh'), 'phone-remote', 'tls')
@@ -656,6 +656,109 @@ class PhoneRemoteServer {
     server.on('error', error => this.log(`本机配对页错误：${errorMessage(error)}`))
     this.pairPageUrl = `http://127.0.0.1:${this.pairPort}/pair`
     this.log(`本机 HTTP 配对页（无需证书）：${this.pairPageUrl}`)
+  }
+
+  async _tokenLedgerInfo(res, url) {
+    const tools = this.ctx.get('tools')
+    if (!tools?.execute || !tools.get) throw httpError(503, '当前 DSH 未提供工具服务', 'tools-unavailable')
+    let tool
+    try { tool = tools.get('token_ledger_report') } catch (error) { throw this._wrapServiceError(error) }
+    if (!tool) throw httpError(503, '未安装或未启用 Token 计费插件（dsh-token-ledger）', 'token-ledger-unavailable')
+
+    const fmtDay = date => `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')}`
+    const rawDays = url.searchParams.get('days') || '30'
+    const days = rawDays === 'all' ? 0 : [7, 30, 90].includes(Number(rawDays)) ? Number(rawDays) : 30
+    const tomorrow = new Date()
+    const fromDate = days > 0 ? new Date(tomorrow.getFullYear(), tomorrow.getMonth(), tomorrow.getDate() - (days - 1)) : null
+    const from = fromDate ? fmtDay(fromDate) : null
+    const to = days > 0 ? fmtDay(tomorrow) : null
+    const args = { action: 'summary', groupBy: 'model', limit: 20, ...(from ? { from, to } : {}) }
+    let batch
+    try {
+      batch = await tools.execute({
+        calls: [{
+          type: 'tool-call',
+          id: `phone-ledger-${randomUUID()}`,
+          name: 'token_ledger_report',
+          arguments: JSON.stringify(args),
+        }],
+        signal: AbortSignal.timeout(20000),
+      })
+    } catch (error) { throw this._wrapServiceError(error) }
+    const first = batch && Array.isArray(batch.results) ? batch.results[0] : null
+    const result = first?.result
+    if (!result) throw httpError(502, 'Token 计费插件没有返回数据', 'token-ledger-empty')
+    if (result.isError) {
+      const text = Array.isArray(result.content) ? result.content.find(part => part?.type === 'text')?.text : ''
+      throw httpError(502, String(text || 'Token 计费插件返回错误').slice(0, 500), 'token-ledger-error')
+    }
+    let value = result.value
+    if (!value && Array.isArray(result.content)) {
+      const text = result.content.find(part => part?.type === 'text')?.text
+      if (text) { try { value = JSON.parse(text) } catch {} }
+    }
+    if (typeof value === 'string') { try { value = JSON.parse(value) } catch {} }
+    if (!value || typeof value !== 'object' || value.ok === false) {
+      throw httpError(502, String(value?.error || 'Token 计费插件没有返回有效数据').slice(0, 500), 'token-ledger-error')
+    }
+    const number = candidate => Number(candidate) || 0
+    const totals = value.totals || {}
+    const cost = totals.cost || {}
+    const groups = (Array.isArray(value.groups) ? value.groups : Array.isArray(value.models) ? value.models : [])
+      .slice(0, 20)
+      .map(group => ({
+        key: String(group.key ?? ''),
+        label: String(group.label ?? group.key ?? ''),
+        provider: String(group.provider ?? ''),
+        model: String(group.model ?? ''),
+        inputTokens: number(group.inputTokens),
+        outputTokens: number(group.outputTokens),
+        cacheReadTokens: number(group.cacheReadTokens),
+        cacheWriteTokens: number(group.cacheWriteTokens),
+        calls: number(group.calls),
+        sessionCount: number(group.sessionCount),
+        costTotal: number(group.costTotal),
+      }))
+    const sessions = (Array.isArray(value.sessions) ? value.sessions : [])
+      .filter(session => session && session.inRange !== false)
+      .slice(0, 12)
+      .map(session => ({
+        id: String(session.id ?? ''),
+        title: String(session.title ?? ''),
+        updatedAt: number(session.updatedAt),
+        calls: number(session.totals?.calls),
+        inputTokens: number(session.totals?.inputTokens),
+        outputTokens: number(session.totals?.outputTokens),
+        costTotal: number(session.totals?.cost?.total),
+      }))
+    const coverage = value.coverage || {}
+    this._sendJson(res, 200, {
+      ok: true,
+      generatedAt: Date.now(),
+      range: { days, from, to },
+      currencySymbol: typeof value.currencySymbol === 'string' ? value.currencySymbol : '¥',
+      totals: {
+        inputTokens: number(totals.inputTokens),
+        outputTokens: number(totals.outputTokens),
+        cacheReadTokens: number(totals.cacheReadTokens),
+        cacheWriteTokens: number(totals.cacheWriteTokens),
+        reasoningTokens: number(totals.reasoningTokens),
+        estimatedInputTokens: number(totals.estimatedInputTokens),
+        estimatedCacheReadTokens: number(totals.estimatedCacheReadTokens),
+        estimatedOutputTokens: number(totals.estimatedOutputTokens),
+        calls: number(totals.calls),
+        reportedCalls: number(totals.reportedCalls),
+        cost: number(cost.total),
+        inputCost: number(cost.input),
+        outputCost: number(cost.output),
+        cacheReadCost: number(cost.cacheRead),
+        cacheWriteCost: number(cost.cacheWrite),
+      },
+      coverage: { folded: number(coverage.folded), total: number(coverage.total), missing: number(coverage.missing) },
+      groups,
+      sessions,
+      estimateNote: typeof value.estimateNote === 'string' ? value.estimateNote : '',
+    })
   }
 
   _subagentSettingsState() {
@@ -1467,6 +1570,12 @@ class PhoneRemoteServer {
     if (pathname === '/api/bootstrap') {
       if (method !== 'GET') return this._methodNotAllowed(res, 'GET')
       await this._bootstrap(res)
+      return
+    }
+
+    if (pathname === '/api/token-ledger') {
+      if (method !== 'GET') return this._methodNotAllowed(res, 'GET')
+      await this._tokenLedgerInfo(res, url)
       return
     }
 
