@@ -961,6 +961,125 @@ code {
   color: var(--faint);
 }
 
+.context-meter-pill {
+  align-items: center;
+  font: inherit;
+  font-size: 10.5px;
+  line-height: 1.5;
+  cursor: pointer;
+}
+
+.context-meter-pill[hidden] {
+  display: none;
+}
+
+.context-meter-pill:active {
+  background: var(--surface-2);
+}
+
+.context-meter-pill:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+
+.context-ring {
+  flex: none;
+  overflow: visible;
+}
+
+.context-ring-track {
+  fill: none;
+  stroke: var(--line-strong);
+  stroke-width: 2;
+}
+
+.context-ring-fill {
+  fill: none;
+  stroke: var(--accent);
+  stroke-width: 2;
+  stroke-linecap: round;
+  transition: stroke-dasharray 0.2s ease;
+}
+
+.context-meter-bar {
+  display: flex;
+  gap: 1px;
+  width: 100%;
+  height: 8px;
+  margin: 10px 0 12px;
+  overflow: hidden;
+  border-radius: 999px;
+  background: var(--line);
+}
+
+.context-meter-bar > i {
+  display: block;
+  height: 100%;
+  min-width: 1px;
+}
+
+.context-seg-system,
+.context-swatch.context-seg-system {
+  background: var(--accent);
+}
+
+.context-seg-tools,
+.context-swatch.context-seg-tools {
+  background: var(--warning);
+}
+
+.context-seg-messages,
+.context-swatch.context-seg-messages {
+  background: var(--mint);
+}
+
+.context-seg-total,
+.context-swatch.context-seg-total {
+  background: var(--accent);
+}
+
+.context-breakdown {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+}
+
+.context-break-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  color: var(--muted);
+  font-size: 12px;
+}
+
+.context-break-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+}
+
+.context-swatch {
+  display: inline-block;
+  flex: none;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+}
+
+.context-break-row strong {
+  color: var(--text);
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+
+.context-note {
+  margin: 10px 0 0;
+  color: var(--faint);
+  font-size: 11px;
+  line-height: 1.5;
+}
+
 .chat-status {
   width: 100%;
   max-width: 860px;

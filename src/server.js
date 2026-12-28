@@ -19,6 +19,8 @@ import {
   normalizeAssistantFrame,
   normalizeSessionStats,
   normalizeTokenUsage,
+  normalizeContextPressure,
+  normalizeContextBreakdown,
   summarizeAssistantStream,
 } from './events.js'
 import {
@@ -34,7 +36,7 @@ import {
 
 const PUBLIC_DIR = fileURLToPath(new URL('../public/', import.meta.url))
 const PACKAGE_DIR = fileURLToPath(new URL('../', import.meta.url))
-const VERSION = '0.4.2'
+const VERSION = '0.4.3'
 
 function defaultTlsDirectory() {
   return path.join(process.env.DSH_HOME || path.join(os.homedir(), '.dsh'), 'phone-remote', 'tls')
@@ -3097,6 +3099,8 @@ class PhoneRemoteServer {
     let polling = false
     let currentStats = null
     let currentUsage = null
+    let currentContextPressure = null
+    let currentContextBreakdown = null
     let currentTitle = ''
     let lastAssistantText = ''
     let projectionWatcherStarted = false
@@ -3156,17 +3160,29 @@ class PhoneRemoteServer {
           for await (const frame of sc.observeProjections({ sessionId }, abort.signal)) {
             if (closed) break
             if (frame?.type !== 'projection' || !Array.isArray(frame.changes)) continue
-            let relevant = false
+            let statsRelevant = false
+            let contextRelevant = false
             for (const change of frame.changes) {
               if (change?.key === 'sessionStats') {
                 currentStats = normalizeSessionStats(change.val)
-                relevant = true
+                statsRelevant = true
               } else if (change?.key === 'tokenUsage') {
                 currentUsage = normalizeTokenUsage(change.val)
-                relevant = true
+                statsRelevant = true
+              } else if (change?.key === 'contextPressure') {
+                currentContextPressure = normalizeContextPressure(change.val)
+                contextRelevant = true
+              } else if (change?.key === 'contextBreakdown') {
+                currentContextBreakdown = normalizeContextBreakdown(change.val)
+                contextRelevant = true
               }
             }
-            if (relevant) send({ t: 'stats', stats: currentStats, usage: currentUsage })
+            if (statsRelevant) send({ t: 'stats', stats: currentStats, usage: currentUsage })
+            if (contextRelevant) send({
+              t: 'context',
+              contextPressure: currentContextPressure,
+              contextBreakdown: currentContextBreakdown,
+            })
           }
         } catch (error) {
           if (!closed && error?.name !== 'AbortError') {
@@ -3219,6 +3235,8 @@ class PhoneRemoteServer {
             const projectionValues = frame.projections?.values ?? {}
             currentStats = normalizeSessionStats(projectionValues.sessionStats)
             currentUsage = normalizeTokenUsage(projectionValues.tokenUsage)
+            currentContextPressure = normalizeContextPressure(projectionValues.contextPressure)
+            currentContextBreakdown = normalizeContextBreakdown(projectionValues.contextBreakdown)
             currentTitle = typeof projectionValues.title === 'string' ? projectionValues.title : ''
             lastAssistantText = ''
             send({
@@ -3234,6 +3252,8 @@ class PhoneRemoteServer {
               title: typeof projectionValues.title === 'string' ? projectionValues.title : '',
               stats: currentStats,
               usage: currentUsage,
+              contextPressure: currentContextPressure,
+              contextBreakdown: currentContextBreakdown,
               pendingQuestions: this._publicQuestions(),
               pendingApprovals: this._publicApprovals(),
               records,

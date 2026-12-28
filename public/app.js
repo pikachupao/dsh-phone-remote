@@ -721,6 +721,8 @@ async function enterChat(sessionId, { pushState = true } = {}) {
     modelPromise: null,
     stats: null,
     tokenUsage: null,
+    contextPressure: null,
+    contextBreakdown: null,
     permissionData: null,
     permissionLoading: false,
     permissionError: '',
@@ -917,12 +919,110 @@ function formatTokenCount(value) {
   return String(Math.round(n))
 }
 
+const CONTEXT_RING_RADIUS = 5.5
+const CONTEXT_RING_CIRCUMFERENCE = 2 * Math.PI * CONTEXT_RING_RADIUS
+
+function contextOccupancyOf(current) {
+  const pressure = current?.contextPressure
+  if (!pressure || typeof pressure !== 'object') return null
+  const usedTokens = typeof pressure.projectedTokens === 'number' && Number.isFinite(pressure.projectedTokens)
+    ? pressure.projectedTokens
+    : typeof pressure.pressureTokens === 'number' && Number.isFinite(pressure.pressureTokens)
+      ? pressure.pressureTokens
+      : undefined
+  const contextWindow = typeof pressure.contextWindow === 'number' && Number.isFinite(pressure.contextWindow) && pressure.contextWindow > 0
+    ? pressure.contextWindow
+    : undefined
+  if (usedTokens === undefined || contextWindow === undefined) return null
+  return {
+    percent: Math.min(100, Math.round((usedTokens / contextWindow) * 100)),
+    usedTokens,
+    contextWindow,
+  }
+}
+
+function renderContextMeter() {
+  const button = $('#contextMeterBtn')
+  if (!button) return
+  const current = state.current
+  const context = current && !current.terminalError ? contextOccupancyOf(current) : null
+  if (!context) {
+    button.hidden = true
+    button.setAttribute('aria-expanded', 'false')
+    return
+  }
+  button.hidden = false
+  const percent = $('#contextPercent')
+  if (percent) percent.textContent = `${context.percent}%`
+  const fill = $('#contextRingFill')
+  if (fill) fill.style.strokeDasharray = `${(CONTEXT_RING_CIRCUMFERENCE * context.percent) / 100} ${CONTEXT_RING_CIRCUMFERENCE}`
+  button.setAttribute('aria-label', `上下文已用 ${context.percent}%，查看上下文占用详情`)
+  button.title = `上下文已用 ${context.percent}%`
+  const sheet = $('#contextSheet')
+  if (sheet && !sheet.hidden) renderContextSheet()
+}
+
+function renderContextSheet() {
+  const current = state.current
+  const context = contextOccupancyOf(current)
+  if (!context) return
+  const summary = $('#contextSheetSummary')
+  if (summary) summary.textContent = `上下文已用 ${context.percent}% · 约 ${formatTokenCount(context.usedTokens)} / ${formatTokenCount(context.contextWindow)} tokens`
+  const breakdown = current?.contextBreakdown && typeof current.contextBreakdown === 'object' ? current.contextBreakdown : null
+  const rows = [
+    ['system', '系统提示', Number(breakdown?.systemTokens) || 0, 'context-seg-system'],
+    ['tools', '工具定义', Number(breakdown?.toolsTokens) || 0, 'context-seg-tools'],
+    ['messages', '对话消息', Number(breakdown?.messageTokens) || 0, 'context-seg-messages'],
+  ]
+  const total = rows.reduce((sum, row) => sum + row[2], 0)
+  const bar = $('#contextSheetBar')
+  if (bar) {
+    bar.replaceChildren()
+    const segments = breakdown && total > 0
+      ? rows.map(row => ({ width: (context.percent * row[2]) / total, color: row[3] })).filter(segment => segment.width > 0)
+      : [{ width: context.percent, color: 'context-seg-total' }]
+    if (segments.length === 0) segments.push({ width: context.percent, color: 'context-seg-total' })
+    for (const segment of segments) {
+      const part = document.createElement('i')
+      part.className = segment.color
+      part.style.width = `${segment.width}%`
+      bar.appendChild(part)
+    }
+  }
+  const list = $('#contextSheetBreakdown')
+  if (list) {
+    list.replaceChildren()
+    if (breakdown) {
+      for (const [, label, value, color] of rows) {
+        const row = document.createElement('div')
+        row.className = 'context-break-row'
+        const name = document.createElement('span')
+        name.className = 'context-break-label'
+        const swatch = document.createElement('i')
+        swatch.className = `context-swatch ${color}`
+        swatch.setAttribute('aria-hidden', 'true')
+        name.append(swatch, document.createTextNode(label))
+        const amount = document.createElement('strong')
+        amount.textContent = `~${formatTokenCount(value)}`
+        row.append(name, amount)
+        list.appendChild(row)
+      }
+    } else {
+      const note = document.createElement('p')
+      note.className = 'context-note'
+      note.textContent = 'DSH 还没有返回组成分解，当前只显示总占用。'
+      list.appendChild(note)
+    }
+  }
+}
+
 function renderChatStats() {
   const row = $('#chatStats')
   if (!row) return
   const current = state.current
   if (!current || current.terminalError) {
     row.hidden = true
+    renderContextMeter()
     return
   }
   const stats = current.stats
@@ -937,8 +1037,10 @@ function renderChatStats() {
     : 0
   const totalTokens = billedInput + (Number(usage?.outputTokens) || 0)
   const hasUsage = Boolean(usage) && totalTokens > 0
-  if (speed === null && !hasUsage) {
+  const context = contextOccupancyOf(current)
+  if (speed === null && !hasUsage && !context) {
     row.hidden = true
+    renderContextMeter()
     return
   }
   const speedEl = $('#chatSpeed')
@@ -957,6 +1059,7 @@ function renderChatStats() {
     cacheEl.textContent = billedInput > 0 ? `${Math.floor((cacheRead / billedInput) * 1000) / 10}%` : '—'
   }
   row.hidden = false
+  renderContextMeter()
 }
 
 function applyChatState(current, message) {
@@ -1990,6 +2093,11 @@ function handleServerMessage(message, current) {
       current.tokenUsage = message.usage && typeof message.usage === 'object' ? message.usage : null
       renderChatStats()
       break
+    case 'context':
+      current.contextPressure = message.contextPressure && typeof message.contextPressure === 'object' ? message.contextPressure : null
+      current.contextBreakdown = message.contextBreakdown && typeof message.contextBreakdown === 'object' ? message.contextBreakdown : null
+      renderChatStats()
+      break
     case 'question-request':
       if (message.question && typeof message.question.id === 'string') {
         state.pendingQuestions.set(message.question.id, message.question)
@@ -2113,6 +2221,8 @@ function handleSnapshot(message, current) {
   current.oldestSeq = historySeqs.length > 0 ? Math.min(...historySeqs) : null
   current.stats = message.stats && typeof message.stats === 'object' ? message.stats : null
   current.tokenUsage = message.usage && typeof message.usage === 'object' ? message.usage : null
+  current.contextPressure = message.contextPressure && typeof message.contextPressure === 'object' ? message.contextPressure : null
+  current.contextBreakdown = message.contextBreakdown && typeof message.contextBreakdown === 'object' ? message.contextBreakdown : null
   current.entries = []
   current.entryNodes = new Map()
   current.toolCalls = new Map()
@@ -2547,7 +2657,17 @@ function syncTranscript(current, { forceBottom = false } = {}) {
       current.entryNodes.set(entry.id, { version: entry.version, node })
     } else if (cached.version !== entry.version) {
       const wasOpen = Boolean(cached.node.querySelector('details')?.open)
+      const openReasoningIds = new Set()
+      for (const details of cached.node.querySelectorAll('details[data-reasoning-id]')) {
+        if (details.open) openReasoningIds.add(details.dataset.reasoningId)
+      }
       const node = buildEntryNode(entry, { openDetails: wasOpen })
+      // A live tool/step update rebuilds its whole process group. Restore any
+      // nested reasoning rows the reader had open so a translation cannot
+      // disappear just because the next tool event arrived.
+      for (const details of node.querySelectorAll('details[data-reasoning-id]')) {
+        if (openReasoningIds.has(details.dataset.reasoningId)) details.open = true
+      }
       cached.node.replaceWith(node)
       current.entryNodes.set(entry.id, { version: entry.version, node })
     }
@@ -2644,8 +2764,11 @@ async function translateReasoningEntry(entry) {
   entry.translationError = ''
   refreshReasoningNodes(entry)
   try {
+    // The phone UI is Chinese; mirror DSH's "auto follows the UI language"
+    // rule instead of the device/browser locale (which may be en-US even when
+    // the person is reading the Chinese interface).
     const language = (() => {
-      try { return navigator.languages?.[0] || navigator.language || 'zh-CN' } catch { return 'zh-CN' }
+      try { return document.documentElement.lang || 'zh-CN' } catch { return 'zh-CN' }
     })()
     const result = await api('/translation', {
       method: 'POST',
@@ -5676,6 +5799,19 @@ function closeSheets() {
   $('#permissionSheet').hidden = true
   $('#teamSheet').hidden = true
   $('#subagentSheet').hidden = true
+  const contextSheet = $('#contextSheet')
+  if (contextSheet) contextSheet.hidden = true
+  const contextButton = $('#contextMeterBtn')
+  if (contextButton) contextButton.setAttribute('aria-expanded', 'false')
+}
+
+function openContextSheet() {
+  if (!contextOccupancyOf(state.current)) return
+  closeSheets()
+  renderContextSheet()
+  openSheet('contextSheet')
+  const button = $('#contextMeterBtn')
+  if (button) button.setAttribute('aria-expanded', 'true')
 }
 
 function openMenuSheet() {
@@ -5883,6 +6019,8 @@ function installEvents() {
   $('#newCreateBtn').addEventListener('click', () => { void createSession() })
   $('#workspaceSelect').addEventListener('change', toggleCustomCwd)
   $('#sheetBackdrop').addEventListener('click', closeSheets)
+  $('#contextMeterBtn').addEventListener('click', openContextSheet)
+  $('#contextCloseBtn').addEventListener('click', closeSheets)
   $('#fileCloseBtn').addEventListener('click', closeFileViewer)
   $('#fileZoomOut').addEventListener('click', () => setFileZoom(fileViewer.zoom - FILE_ZOOM_STEP))
   $('#fileZoomIn').addEventListener('click', () => setFileZoom(fileViewer.zoom + FILE_ZOOM_STEP))

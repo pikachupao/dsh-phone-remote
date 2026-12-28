@@ -311,6 +311,34 @@ export function normalizeTokenUsage(value) {
   }
 }
 
+/** Approximate next-request context occupancy exposed as the `contextPressure` projection. */
+export function normalizeContextPressure(value) {
+  if (!value || typeof value !== 'object') return null
+  const pressureTokens = typeof value.pressureTokens === 'number' && Number.isFinite(value.pressureTokens) && value.pressureTokens >= 0
+    ? value.pressureTokens : undefined
+  const projectedTokens = typeof value.projectedTokens === 'number' && Number.isFinite(value.projectedTokens) && value.projectedTokens >= 0
+    ? value.projectedTokens : undefined
+  const contextWindow = typeof value.contextWindow === 'number' && Number.isFinite(value.contextWindow) && value.contextWindow > 0
+    ? value.contextWindow : undefined
+  if (pressureTokens === undefined && projectedTokens === undefined && contextWindow === undefined) return null
+  return {
+    ...(pressureTokens === undefined ? {} : { pressureTokens }),
+    ...(projectedTokens === undefined ? {} : { projectedTokens }),
+    ...(contextWindow === undefined ? {} : { contextWindow }),
+  }
+}
+
+/** Heuristic composition of the next request exposed as the `contextBreakdown` projection. */
+export function normalizeContextBreakdown(value) {
+  if (!value || typeof value !== 'object') return null
+  if (typeof value.systemTokens !== 'number' && typeof value.toolsTokens !== 'number' && typeof value.messageTokens !== 'number') return null
+  return {
+    systemTokens: nonnegativeNumber(value.systemTokens),
+    toolsTokens: nonnegativeNumber(value.toolsTokens),
+    messageTokens: nonnegativeNumber(value.messageTokens),
+  }
+}
+
 /** Normalized assistant-stream frame fields the phone needs. */
 export function normalizeAssistantFrame(frame) {
   if (!frame || typeof frame !== 'object') return null
