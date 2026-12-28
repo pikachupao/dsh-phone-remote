@@ -1,0 +1,13 @@
+- insert:
+    - id: phone-remote
+      name: 'dsh-phone-remote'
+      config:
+        host: '::'
+        port: 8787
+        pairPort: 8788
+        publicUrl: ''
+        tunnel: 'off'
+        autoStartTunnel: false
+        autoDownloadTunnel: false
+        cookieDays: 400
+        maxSessions: 200

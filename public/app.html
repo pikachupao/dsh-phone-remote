@@ -1,0 +1,412 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content">
+  <meta name="theme-color" content="#080b12">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+  <meta name="apple-mobile-web-app-title" content="DSH 遥控">
+  <meta name="format-detection" content="telephone=no">
+  <title>DSH 手机遥控</title>
+  <link rel="manifest" href="/manifest.webmanifest">
+  <link rel="icon" href="/icon.svg" type="image/svg+xml">
+  <link rel="apple-touch-icon" href="/icon-180.png">
+  <link rel="stylesheet" href="/app.css">
+</head>
+<body>
+<div id="app">
+  <section id="loginView" class="view login-view">
+    <div class="login-glow login-glow-a" aria-hidden="true"></div>
+    <div class="login-glow login-glow-b" aria-hidden="true"></div>
+    <div class="login-card">
+      <div class="brand-tile brand-tile-large">
+        <img src="/icon.svg" alt="" width="36" height="36">
+      </div>
+      <p class="eyebrow">DEEPSEEK HARNESS</p>
+      <h1>把 DSH 装进口袋</h1>
+      <p class="login-sub">用手机查看会话、发送指令，遥控这台电脑上的 DeepSeek Harness。</p>
+
+      <form id="loginForm" class="login-form" autocomplete="off">
+        <label for="pairInput">配对密钥或配对链接</label>
+        <input id="pairInput" name="pair" type="text" inputmode="text" autocapitalize="off" autocorrect="off" spellcheck="false" placeholder="粘贴配对链接或密钥" autocomplete="off">
+        <button id="loginBtn" class="primary-btn" type="submit">
+          <span id="loginBtnLabel">连接 DSH</span>
+        </button>
+      </form>
+      <p id="loginError" class="form-error" role="alert" hidden></p>
+
+      <div class="login-help">
+        <span class="login-help-icon" aria-hidden="true">
+          <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="4" y="3" width="16" height="18" rx="3"></rect><path d="M9 8.5h6M9 12h4"></path><path d="M10 17h4"></path></svg>
+        </span>
+        <div>
+          <strong>还没有配对？</strong>
+          <p>在电脑上打开 <code id="pairUrlHint">http://127.0.0.1:8788/pair</code>，用手机扫描二维码即可直接连接。</p>
+        </div>
+      </div>
+    </div>
+    <p class="login-foot">配对链接只用于连接这台电脑，请不要分享给他人。</p>
+  </section>
+
+  <section id="listView" class="view list-view" hidden>
+    <header class="app-header">
+      <div class="header-brand">
+        <div class="brand-tile">
+          <img src="/icon.svg" alt="" width="24" height="24">
+        </div>
+        <div>
+          <p class="eyebrow">DSH REMOTE</p>
+          <h1>手机遥控</h1>
+        </div>
+      </div>
+      <div class="header-actions">
+        <button id="refreshBtn" class="icon-btn" type="button" aria-label="刷新会话" title="刷新会话">
+          <svg viewBox="0 0 24 24" width="19" height="19" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M20 11a8 8 0 0 0-14.6-3.7L4 9"></path><path d="M4 4v5h5"></path><path d="M4 13a8 8 0 0 0 14.6 3.7L20 15"></path><path d="M20 20v-5h-5"></path></svg>
+        </button>
+        <button id="newBtn" class="icon-btn accent" type="button" aria-label="新建会话" title="新建会话">
+          <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round"><path d="M12 5v14M5 12h14"></path></svg>
+        </button>
+      </div>
+    </header>
+    <div class="device-strip">
+      <span class="device-name">连接至 <strong id="deviceName">这台电脑</strong></span>
+      <span id="listOnline" class="live-indicator"><i></i><span id="listOnlineText">连接中…</span></span>
+    </div>
+    <div id="listNotice" class="list-notice" role="status" hidden>
+      <span id="listNoticeText">连接中断</span>
+      <button id="listNoticeRetry" class="retry-btn" type="button">重试</button>
+    </div>
+    <main class="list-scroll">
+      <button id="pluginsBtn" class="plugins-entry-btn" type="button">
+        <span class="plugins-entry-icon" aria-hidden="true">
+          <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M8.5 4.5h2v2.2a2.3 2.3 0 1 0 3 0V4.5h2a2 2 0 0 1 2 2v2h2.2a2.3 2.3 0 1 1 0 3H19.5v2a2 2 0 0 1-2 2h-2v2.2a2.3 2.3 0 1 1-3 0V15.5H8.5a2 2 0 0 1-2-2v-2H4.3a2.3 2.3 0 1 1 0-3h2.2v-2a2 2 0 0 1 2-2Z"></path></svg>
+        </span>
+        <span class="plugins-entry-text"><strong>插件</strong><small>查看 DSH 当前安装和启用的插件</small></span>
+        <span class="plugins-entry-chevron" aria-hidden="true">›</span>
+      </button>
+      <div class="list-heading">
+        <div>
+          <p class="eyebrow">CONVERSATIONS</p>
+          <h2>最近会话</h2>
+        </div>
+        <span id="sessionCount" class="session-count"></span>
+      </div>
+      <div id="sessionList" class="session-list"></div>
+      <div id="listEmpty" class="empty-state" hidden>
+        <div class="empty-orb" aria-hidden="true">
+          <svg viewBox="0 0 24 24" width="26" height="26" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12a8.5 8.5 0 0 1-8.5 8.5H5.6L3 21l.5-3.5A8.5 8.5 0 1 1 21 12Z"></path><path d="M8.5 11.5h7M8.5 14.5h4.5"></path></svg>
+        </div>
+        <h3>还没有会话</h3>
+        <p>点右上角的加号，从手机上开始一次新的对话。</p>
+        <button id="emptyNewBtn" class="primary-btn small" type="button">开始新会话</button>
+      </div>
+      <div class="list-footer">
+        <button id="logoutBtn" class="text-btn" type="button">退出登录</button>
+        <span class="list-footer-note">指令以你的身份在电脑上执行</span>
+      </div>
+    </main>
+  </section>
+
+  <section id="pluginsView" class="plugins-view" hidden role="dialog" aria-modal="true" aria-labelledby="pluginsTitle">
+    <header class="chat-header">
+      <button id="pluginsCloseBtn" class="icon-btn" type="button" aria-label="关闭插件列表" title="返回">
+        <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m15 18-6-6 6-6"></path></svg>
+      </button>
+      <div class="chat-title-wrap">
+        <h2 id="pluginsTitle">插件</h2>
+        <p id="pluginsMeta" class="chat-meta">读取中…</p>
+      </div>
+      <button id="pluginsRefreshBtn" class="icon-btn" type="button" aria-label="刷新插件" title="刷新插件">
+        <svg viewBox="0 0 24 24" width="19" height="19" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 11a8 8 0 0 0-14.6-3.7L4 9"></path><path d="M4 4v5h5"></path><path d="M4 13a8 8 0 0 0 14.6 3.7L20 15"></path><path d="M20 20v-5h-5"></path></svg>
+      </button>
+    </header>
+    <div class="plugins-toolbar">
+      <input id="pluginsSearch" class="plugin-search" type="search" placeholder="搜索插件名称或说明…" autocomplete="off" autocapitalize="off" spellcheck="false" aria-label="搜索插件">
+      <span id="pluginsCount" class="session-count"></span>
+    </div>
+    <main id="pluginsBody" class="plugins-body"></main>
+  </section>
+
+  <section id="chatView" class="view chat-view" hidden>
+    <header class="chat-header">
+      <button id="backBtn" class="icon-btn" type="button" aria-label="返回会话列表" title="返回">
+        <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m15 18-6-6 6-6"></path></svg>
+      </button>
+      <div class="chat-title-wrap">
+        <h2 id="chatTitle">会话</h2>
+        <p id="chatMeta" class="chat-meta"></p>
+      </div>
+      <button id="chatMenuBtn" class="icon-btn" type="button" aria-label="对话操作" title="对话操作">
+        <svg viewBox="0 0 24 24" width="20" height="20" fill="currentColor"><circle cx="5" cy="12" r="1.7"></circle><circle cx="12" cy="12" r="1.7"></circle><circle cx="19" cy="12" r="1.7"></circle></svg>
+      </button>
+    </header>
+    <div class="chat-model-row">
+      <button id="chatModelBtn" class="chat-model-btn" type="button" aria-haspopup="dialog" aria-label="模型与思考强度" title="模型与思考强度">
+        <span class="chat-model-icon" aria-hidden="true">
+          <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4.5 7.5h15M4.5 16.5h15"></path><circle cx="9" cy="7.5" r="2.2" fill="currentColor"></circle><circle cx="15" cy="16.5" r="2.2" fill="currentColor"></circle></svg>
+        </span>
+        <span class="chat-model-label">模型</span>
+        <span id="chatModelName" class="chat-model-value">读取中…</span>
+        <span id="chatEffortBadge" class="chat-effort-badge" hidden></span>
+        <svg class="chat-model-chevron" viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m9 18 6-6-6-6"></path></svg>
+      </button>
+    </div>
+    <div id="chatStats" class="chat-stats" hidden>
+      <span class="chat-stat-pill" title="会话平均输出速度（已结算步骤的 provider output tokens / 解码时间）"><span class="chat-stat-label">输出速度</span><strong id="chatSpeed">—</strong></span>
+      <span class="chat-stat-pill" title="本会话累计 token 用量"><span class="chat-stat-label">Token</span><strong id="chatTokens">—</strong></span>
+      <span class="chat-stat-pill" title="缓存读取占计费输入 token 的比例"><span class="chat-stat-label">缓存命中</span><strong id="chatCacheHit">—</strong></span>
+    </div>
+    <div id="chatStatus" class="chat-status" hidden></div>
+    <div id="connectionBar" class="connection-bar" hidden>连接中断，正在重连…</div>
+    <div id="historyLoader" class="history-loader" hidden>
+      <button id="historyLoadBtn" class="history-load-btn" type="button">加载更早的消息</button>
+    </div>
+    <main id="transcript" class="transcript" role="log" aria-live="polite" aria-label="对话内容"></main>
+    <button id="scrollBottomBtn" class="scroll-bottom" type="button" aria-label="回到最新消息" title="回到最新消息" hidden>
+      <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><path d="M12 5v14M6 13l6 6 6-6"></path></svg>
+    </button>
+    <section id="approvalPanel" class="question-panel approval-panel" hidden aria-label="待审批的权限">
+      <div class="question-head">
+        <div class="question-heading">
+          <span class="eyebrow">APPROVAL</span>
+          <strong>DSH 需要你的权限</strong>
+        </div>
+      </div>
+      <div id="approvalBody" class="approval-body"></div>
+      <p id="approvalError" class="form-error" role="alert" hidden></p>
+      <div class="question-actions">
+        <button id="approvalRejectBtn" class="secondary-btn" type="button">拒绝</button>
+        <button id="approvalAllowBtn" class="primary-btn" type="button">允许一次</button>
+      </div>
+    </section>
+    <section id="questionPanel" class="question-panel" hidden aria-label="待回答的问题">
+      <div class="question-head">
+        <div class="question-heading">
+          <span class="eyebrow">QUESTION</span>
+          <strong>DSH 在等你回答</strong>
+        </div>
+        <span id="questionProgress" class="question-progress"></span>
+      </div>
+      <div id="questionBody" class="question-body"></div>
+      <p id="questionError" class="form-error" role="alert" hidden></p>
+      <div class="question-actions">
+        <button id="questionSkipBtn" class="secondary-btn" type="button">全部跳过</button>
+        <button id="questionSubmitBtn" class="primary-btn" type="button">提交回答</button>
+      </div>
+    </section>
+    <section id="queuePanel" class="queue-panel" hidden aria-label="排队消息">
+      <div class="queue-head">
+        <div class="queue-heading">
+          <span class="eyebrow">QUEUE</span>
+          <strong>排队消息</strong>
+        </div>
+        <span id="queueCountLabel" class="queue-count"></span>
+      </div>
+      <div id="queueList" class="queue-list"></div>
+    </section>
+    <footer class="composer">
+      <div id="commandMenu" class="command-menu" hidden></div>
+      <div id="filePreviews" class="file-previews" hidden></div>
+      <div id="imagePreviews" class="image-previews" hidden></div>
+      <div id="modeRow" class="composer-mode" hidden>
+        <span class="mode-label">DSH 正在运行 · 发送方式</span>
+        <div class="segmented" role="group" aria-label="发送方式">
+          <button type="button" class="seg active" data-mode="queue">排队</button>
+          <button type="button" class="seg" data-mode="steer">插话</button>
+        </div>
+      </div>
+      <div class="composer-row">
+        <input id="imageInput" type="file" multiple hidden>
+        <button id="attachBtn" class="icon-btn attach-btn" type="button" aria-label="添加图片或文件" title="添加图片或文件">
+          <svg viewBox="0 0 24 24" width="19" height="19" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m21.4 11.1-8.9 8.9a5.5 5.5 0 0 1-7.8-7.8l9.1-9.1a3.7 3.7 0 0 1 5.2 5.2l-9.1 9.1a1.9 1.9 0 0 1-2.6-2.6l8.4-8.4"></path></svg>
+        </button>
+        <textarea id="composerInput" rows="1" placeholder="给 DSH 发消息…" enterkeyhint="enter" aria-label="消息内容"></textarea>
+        <button id="stopBtn" class="stop-btn" type="button" aria-label="停止当前轮次" title="停止当前轮次" hidden>
+          <svg viewBox="0 0 24 24" width="15" height="15" fill="currentColor"><rect x="6" y="6" width="12" height="12" rx="2.5"></rect></svg>
+        </button>
+        <button id="sendBtn" class="send-btn" type="button" aria-label="发送" title="发送" disabled>
+          <svg viewBox="0 0 24 24" width="19" height="19" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 19V5M6 11l6-6 6 6"></path></svg>
+        </button>
+      </div>
+    </footer>
+  </section>
+
+  <div id="fileViewer" class="file-viewer" hidden role="dialog" aria-modal="true" aria-labelledby="fileViewerName">
+    <header class="file-viewer-head">
+      <button id="fileCloseBtn" class="icon-btn" type="button" aria-label="关闭文件预览" title="关闭">
+        <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m15 18-6-6 6-6"></path></svg>
+      </button>
+      <div class="file-viewer-title">
+        <h2 id="fileViewerName">文件</h2>
+        <p id="fileViewerMeta"></p>
+      </div>
+      <a id="fileOpenTabBtn" class="icon-btn" target="_blank" rel="noopener noreferrer" aria-label="在新标签打开" title="在新标签打开" hidden>
+        <svg viewBox="0 0 24 24" width="19" height="19" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14 4h6v6M20 4l-8.5 8.5"></path><path d="M18 13.5V18a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4.5"></path></svg>
+      </a>
+      <a id="fileDownloadBtn" class="icon-btn" aria-label="下载原文件" title="下载原文件" hidden>
+        <svg viewBox="0 0 24 24" width="19" height="19" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 4v11M7.5 10.5 12 15l4.5-4.5"></path><path d="M5 19h14"></path></svg>
+      </a>
+    </header>
+    <div id="fileZoomBar" class="file-zoom-bar" hidden>
+      <button id="fileZoomOut" class="file-zoom-btn" type="button" aria-label="缩小">−</button>
+      <button id="fileZoomReset" class="file-zoom-reset" type="button" aria-label="重置缩放"><span id="fileZoomValue">100%</span></button>
+      <button id="fileZoomIn" class="file-zoom-btn" type="button" aria-label="放大">＋</button>
+      <span class="file-zoom-hint">双指缩放，拖动查看</span>
+      <button id="fileCopyTextBtn" class="file-zoom-copy" type="button" hidden>复制全文</button>
+    </div>
+    <div id="fileViewerBody" class="file-viewer-body"></div>
+  </div>
+
+  <div id="sheetBackdrop" class="backdrop" hidden></div>
+
+  <section id="newSheet" class="sheet" hidden role="dialog" aria-modal="true" aria-labelledby="newSheetTitle">
+    <div class="sheet-handle" aria-hidden="true"></div>
+    <p class="eyebrow">NEW SESSION</p>
+    <h2 id="newSheetTitle">开始新会话</h2>
+    <p class="sheet-sub">选择一个项目目录，DSH 会在那台电脑上以你的身份开始工作。</p>
+    <label class="field-label" for="workspaceSelect">工作目录</label>
+    <select id="workspaceSelect" class="field"></select>
+    <input id="customCwd" class="field" type="text" placeholder="/path/to/project" autocomplete="off" autocapitalize="off" spellcheck="false" hidden>
+    <label class="field-label" for="presetSelect">助手预设</label>
+    <select id="presetSelect" class="field"></select>
+    <div class="sheet-actions">
+      <button id="newCancelBtn" class="secondary-btn" type="button">取消</button>
+      <button id="newCreateBtn" class="primary-btn" type="button">创建并开始</button>
+    </div>
+  </section>
+
+  <section id="modelSheet" class="sheet" hidden role="dialog" aria-modal="true" aria-labelledby="modelSheetTitle">
+    <div class="sheet-handle" aria-hidden="true"></div>
+    <p class="eyebrow">MODEL</p>
+    <h2 id="modelSheetTitle">模型与思考强度</h2>
+    <p class="sheet-sub">从下一条消息开始生效；DSH 也会把这次选择保存为电脑端新会话的默认模型。</p>
+    <label class="field-label" for="modelSelect">模型</label>
+    <select id="modelSelect" class="field"></select>
+    <p id="modelDescription" class="field-description" hidden></p>
+    <div id="effortField" class="model-effort-field">
+      <div class="field-label-row">
+        <label class="field-label" for="effortSelect">思考强度</label>
+        <span id="effortHint" class="field-hint"></span>
+      </div>
+      <select id="effortSelect" class="field"></select>
+      <p id="effortDescription" class="field-description" hidden></p>
+    </div>
+    <p id="effortUnsupported" class="field-description" hidden>该模型不提供思考强度选项。</p>
+    <p id="modelSheetNote" class="model-sheet-note" hidden></p>
+    <p id="modelError" class="form-error" role="alert" hidden></p>
+    <div class="sheet-actions">
+      <button id="modelCancelBtn" class="secondary-btn" type="button">取消</button>
+      <button id="modelApplyBtn" class="primary-btn" type="button">应用</button>
+    </div>
+  </section>
+
+  <section id="permissionSheet" class="sheet" hidden role="dialog" aria-modal="true" aria-labelledby="permissionSheetTitle">
+    <div class="sheet-handle" aria-hidden="true"></div>
+    <p class="eyebrow">PERMISSIONS</p>
+    <h2 id="permissionSheetTitle">权限预设</h2>
+    <p class="sheet-sub">决定当前会话的沙箱读写范围和工具审批策略；切换会立即写入当前会话，并影响之后的操作。</p>
+    <label class="field-label" for="permissionSelect">当前会话权限</label>
+    <select id="permissionSelect" class="field"></select>
+    <p id="permissionDescription" class="field-description" hidden></p>
+    <p class="model-sheet-note">审批与提问仍需在电脑端确认；手机端只设置预设。</p>
+    <p id="permissionError" class="form-error" role="alert" hidden></p>
+    <div class="sheet-actions">
+      <button id="permissionCancelBtn" class="secondary-btn" type="button">取消</button>
+      <button id="permissionApplyBtn" class="primary-btn" type="button">应用</button>
+    </div>
+  </section>
+
+  <section id="teamSheet" class="sheet" hidden role="dialog" aria-modal="true" aria-labelledby="teamSheetTitle">
+    <div class="sheet-handle" aria-hidden="true"></div>
+    <p class="eyebrow">AGENT TEAM</p>
+    <h2 id="teamSheetTitle">智能体团队</h2>
+    <p class="sheet-sub">开启后，当前会话的 Agent 可以创建子智能体并使用共享任务板。关闭会隐藏 Team 工具和指导，但保留已有任务和子智能体。</p>
+    <label class="setting-toggle" for="teamEnabledToggle">
+      <input id="teamEnabledToggle" type="checkbox">
+      <span><strong>启用智能体团队</strong><small>只影响当前会话</small></span>
+    </label>
+    <div id="teamTasksBlock" class="team-tasks-block" hidden>
+      <p class="field-label">共享任务</p>
+      <div id="teamTaskList" class="team-task-list"></div>
+    </div>
+    <p id="teamError" class="form-error" role="alert" hidden></p>
+    <div class="sheet-actions">
+      <button id="teamCancelBtn" class="secondary-btn" type="button">取消</button>
+      <button id="teamApplyBtn" class="primary-btn" type="button">应用</button>
+    </div>
+  </section>
+
+  <section id="subagentSheet" class="sheet" hidden role="dialog" aria-modal="true" aria-labelledby="subagentSheetTitle">
+    <div class="sheet-handle" aria-hidden="true"></div>
+    <p class="eyebrow">SUBAGENTS</p>
+    <h2 id="subagentSheetTitle">子智能体设置</h2>
+    <p class="sheet-sub">这些设置对之后的子智能体生效；修改模型选择后，新会话会使用新的授权范围。</p>
+    <div class="field-grid">
+      <label><span class="field-label">最大递归深度</span><input id="subagentMaxDepth" class="field" type="number" min="0" step="1" inputmode="numeric"></label>
+      <label><span class="field-label">并行子智能体上限</span><input id="subagentMaxActive" class="field" type="number" min="1" step="1" inputmode="numeric"></label>
+    </div>
+    <label class="setting-toggle" for="subagentModelsEnabled">
+      <input id="subagentModelsEnabled" type="checkbox">
+      <span><strong>允许 Agent 选择子智能体模型</strong><small>开启后 Agent 可以从下方授权模型中选择</small></span>
+    </label>
+    <p class="field-label">Agent 可选择的模型</p>
+    <div id="subagentModelList" class="subagent-model-list"></div>
+    <label class="field-label" for="subagentDefaultModel">子智能体默认模型</label>
+    <select id="subagentDefaultModel" class="field"></select>
+    <p class="field-description">默认模型可选「与父 Agent 相同」；没有选择模型时沿用父 Agent 的路由。</p>
+    <p id="subagentError" class="form-error" role="alert" hidden></p>
+    <div class="sheet-actions">
+      <button id="subagentCancelBtn" class="secondary-btn" type="button">取消</button>
+      <button id="subagentApplyBtn" class="primary-btn" type="button">保存</button>
+    </div>
+  </section>
+
+  <section id="menuSheet" class="sheet" hidden role="dialog" aria-modal="true" aria-labelledby="menuSheetTitle">
+    <div class="sheet-handle" aria-hidden="true"></div>
+    <p class="eyebrow">SESSION</p>
+    <h2 id="menuSheetTitle">对话操作</h2>
+    <div class="menu-list">
+      <button id="menuModelBtn" class="menu-item" type="button">
+        <span class="menu-item-icon"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4.5 7.5h15M4.5 16.5h15"></path><circle cx="9" cy="7.5" r="2.2" fill="currentColor"></circle><circle cx="15" cy="16.5" r="2.2" fill="currentColor"></circle></svg></span>
+        <span><strong>模型与思考强度</strong><small id="menuModelSummary">读取中…</small></span>
+      </button>
+      <button id="menuPermissionBtn" class="menu-item" type="button">
+        <span class="menu-item-icon"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3 5 6v5.5c0 4.2 2.8 7.8 7 8.9 4.2-1.1 7-4.7 7-8.9V6l-7-3Z"></path><path d="m9.2 12 1.9 1.9 3.7-3.7"></path></svg></span>
+        <span><strong>权限预设</strong><small id="menuPermissionSummary">读取中…</small></span>
+      </button>
+      <button id="menuTeamBtn" class="menu-item" type="button">
+        <span class="menu-item-icon"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="9" cy="8" r="2.6"></circle><path d="M4 19c.3-3.2 2.2-5 5-5s4.7 1.8 5 5"></path><circle cx="17.2" cy="9" r="2"></circle><path d="M15.6 14.7c2.6.1 4.1 1.8 4.4 4.3"></path></svg></span>
+        <span><strong>智能体团队</strong><small id="menuTeamSummary">读取中…</small></span>
+      </button>
+      <button id="menuSubagentBtn" class="menu-item" type="button">
+        <span class="menu-item-icon"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="7" cy="6.5" r="2.2"></circle><circle cx="17" cy="6.5" r="2.2"></circle><circle cx="12" cy="17.5" r="2.2"></circle><path d="M8.8 8.2 11 15.6M15.2 8.2 13 15.6"></path></svg></span>
+        <span><strong>子智能体设置</strong><small id="menuSubagentSummary">读取中…</small></span>
+      </button>
+      <button id="menuRenameBtn" class="menu-item" type="button">
+        <span class="menu-item-icon"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M4 20h4L19 9l-4-4L4 16v4Z"></path><path d="m13.5 6.5 4 4"></path></svg></span>
+        <span><strong>重命名对话</strong><small>修改当前对话的标题</small></span>
+      </button>
+      <button id="menuArchiveBtn" class="menu-item danger" type="button">
+        <span class="menu-item-icon"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><rect x="3.5" y="4.5" width="17" height="5" rx="1.2"></rect><path d="M5.5 9.5v8a2 2 0 0 0 2 2h9a2 2 0 0 0 2-2v-8M10 13h4"></path></svg></span>
+        <span><strong>归档对话</strong><small>从最近会话列表中移除</small></span>
+      </button>
+      <button id="menuRefreshBtn" class="menu-item" type="button">
+        <span class="menu-item-icon"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M20 11a8 8 0 0 0-14.6-3.7L4 9"></path><path d="M4 4v5h5"></path><path d="M4 13a8 8 0 0 0 14.6 3.7L20 15"></path><path d="M20 20v-5h-5"></path></svg></span>
+        <span><strong>刷新对话</strong><small>重新连接并读取最新记录</small></span>
+      </button>
+      <button id="menuLogoutBtn" class="menu-item danger" type="button">
+        <span class="menu-item-icon"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M10 17l5-5-5-5"></path><path d="M15 12H3"></path><path d="M15 4h3a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2h-3"></path></svg></span>
+        <span><strong>退出登录</strong><small>此手机需要重新扫码才能连接</small></span>
+      </button>
+    </div>
+    <div class="sheet-actions single">
+      <button id="menuCloseBtn" class="secondary-btn" type="button">关闭</button>
+    </div>
+  </section>
+
+  <div id="toast" class="toast" role="status" aria-live="polite" hidden></div>
+</div>
+<script type="module" src="/app.js"></script>
+</body>
+</html>

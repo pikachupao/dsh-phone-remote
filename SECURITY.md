@@ -1,0 +1,18 @@
+# Security
+
+This plugin can control DeepSeek Harness from a phone, with the same file and tool
+permissions as the desktop user. Treat pairing links, access keys and login
+cookies as passwords.
+
+- Do not post pairing links, `#k=...` fragments, cookies, screenshots containing
+  a QR code, or session data in issues, pull requests or chats.
+- The repository does not contain a user's access key, TLS private key, IP
+  address, hostname or local paths. The key is generated at runtime and stored
+  in DSH's credential store; the self-signed TLS certificate is generated on
+  first launch.
+- If a pairing link leaks, open the local pairing page (`http://127.0.0.1:8788/pair`)
+  and rotate the key. Every paired device is signed out immediately.
+- Expose only the HTTPS port (8787 by default) on the public internet. Never
+  forward the local pairing pages (`8788`, `/pair`, `/api/local/*`).
+- Report vulnerabilities privately to the repository owner rather than opening
+  a public issue with exploit or credential details.

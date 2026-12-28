@@ -1,0 +1,170 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#080b12">
+  <meta name="robots" content="noindex, nofollow">
+  <title>手机遥控 · DSH 配对中心</title>
+  <link rel="icon" href="/icon.svg" type="image/svg+xml">
+  <link rel="apple-touch-icon" href="/icon-180.png">
+  <link rel="stylesheet" href="/app.css">
+  <link rel="stylesheet" href="/pair.css">
+</head>
+<body class="pair-page">
+<header class="p-top">
+  <div class="p-brand">
+    <div class="brand-tile brand-tile-large">
+      <img src="/icon.svg" alt="" width="36" height="36">
+    </div>
+    <div>
+      <p class="eyebrow">DSH REMOTE</p>
+      <h1>手机遥控 · 配对中心</h1>
+    </div>
+  </div>
+  <span class="p-local-badge">
+    <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="5" y="10" width="14" height="10" rx="2.5"></rect><path d="M8 10V7.5a4 4 0 0 1 8 0V10"></path></svg>
+    仅限本机访问
+  </span>
+</header>
+
+<main class="p-main">
+  <section class="p-hero">
+    <div class="p-hero-copy">
+      <p class="eyebrow">PAIR YOUR PHONE</p>
+      <h2>把 DSH 装进口袋</h2>
+      <p>用手机扫描二维码，直接连接这台电脑上的 DeepSeek Harness。可直接使用 IPv6 公网地址，也支持同一 Wi-Fi 下的局域网地址。</p>
+    </div>
+    <div class="p-device-card">
+      <span id="pDeviceDot" class="p-status-dot"></span>
+      <div>
+        <strong id="pDeviceName">正在读取电脑信息…</strong>
+        <span id="pDeviceStatus">配对服务启动中</span>
+      </div>
+    </div>
+  </section>
+
+  <div id="pLoadError" class="p-alert danger" hidden></div>
+
+  <div class="p-callout" role="note">
+    <svg viewBox="0 0 24 24" width="19" height="19" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3 4.5 6v5.9c0 4.4 2.9 8.2 7.5 9.1 4.6-.9 7.5-4.7 7.5-9.1V6L12 3Z"></path><path d="M12 8v4.2M12 15.4h.01"></path></svg>
+    <p><strong>安全提示：</strong>配对链接内含密钥，等同于完全控制这台电脑。请只在自己的手机上扫码，不要转发或截图分享。公网直连使用本机生成的自签名 HTTPS 证书，第一次打开时浏览器会提示证书不受信任，确认继续访问即可。</p>
+  </div>
+
+  <section class="p-grid">
+    <article class="p-card p-lan-card">
+      <div class="p-card-head">
+        <div class="p-card-icon p-icon-mint" aria-hidden="true">
+          <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 8.8a13.4 13.4 0 0 1 18 0"></path><path d="M5.9 12a9.1 9.1 0 0 1 12.2 0"></path><path d="M8.8 15.2a4.9 4.9 0 0 1 6.4 0"></path><circle cx="12" cy="18.7" r="1"></circle></svg>
+        </div>
+        <div class="p-card-title">
+          <h3>直连地址</h3>
+          <p>IPv6 公网 · 手机需有 IPv6；或同一 Wi-Fi 局域网</p>
+        </div>
+        <span id="pLanBadge" class="p-tag">读取中</span>
+      </div>
+      <div id="pLanBody" class="p-card-body">
+        <div class="p-skeleton p-skeleton-qr"></div>
+        <div class="p-skeleton p-skeleton-line"></div>
+        <div class="p-skeleton p-skeleton-line short"></div>
+      </div>
+    </article>
+
+    <article id="pPublicCard" class="p-card p-public-card" hidden>
+      <div class="p-card-head">
+        <div class="p-card-icon p-icon-accent" aria-hidden="true">
+          <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="8.5"></circle><path d="M3.7 12h16.6M12 3.5c2.4 2.3 3.8 5.2 3.8 8.5s-1.4 6.2-3.8 8.5c-2.4-2.3-3.8-5.2-3.8-8.5S9.6 5.8 12 3.5Z"></path></svg>
+        </div>
+        <div class="p-card-title">
+          <h3>公网访问</h3>
+          <p>通过 Cloudflare 快速隧道，手机侧 HTTPS 加密</p>
+        </div>
+        <span id="pTunnelBadge" class="p-tag">未开启</span>
+      </div>
+      <div id="pPublicBody" class="p-card-body">
+        <div class="p-skeleton p-skeleton-qr"></div>
+        <div class="p-skeleton p-skeleton-line"></div>
+        <div class="p-skeleton p-skeleton-line short"></div>
+      </div>
+    </article>
+  </section>
+
+  <section id="pCustomCard" class="p-card p-custom-card" hidden>
+    <div class="p-card-head">
+      <div class="p-card-icon p-icon-neutral" aria-hidden="true">
+        <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M10 13.7a4.2 4.2 0 0 0 6 0l2.4-2.4a4.2 4.2 0 0 0-6-6L11 6.7"></path><path d="M14 10.3a4.2 4.2 0 0 0-6 0l-2.4 2.4a4.2 4.2 0 0 0 6 6l1.4-1.4"></path></svg>
+      </div>
+      <div class="p-card-title">
+        <h3>自定义公网地址</h3>
+        <p>你在插件配置中填写的 publicUrl（反向代理 / 端口映射）</p>
+      </div>
+      <span class="p-tag">已配置</span>
+    </div>
+    <div id="pCustomBody" class="p-card-body"></div>
+  </section>
+
+  <section class="p-card p-key-card">
+    <div class="p-card-head">
+      <div class="p-card-icon p-icon-neutral" aria-hidden="true">
+        <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="8" cy="15" r="4"></circle><path d="m11 12 8.5-8.5M16 7l2.2 2.2M18.5 4.5 21 7"></path></svg>
+      </div>
+      <div class="p-card-title">
+        <h3>配对密钥</h3>
+        <p>保存在 DSH 凭据中；轮换后所有已配对手机立即失效</p>
+      </div>
+      <button id="pRotateBtn" class="p-ghost p-ghost-danger" type="button">轮换密钥</button>
+    </div>
+    <div class="p-key-row">
+      <code id="pKeyText" class="p-key-text">••••••••••••••••••••••••••••</code>
+      <button id="pRevealBtn" class="p-ghost" type="button">显示</button>
+      <button id="pCopyKeyBtn" class="p-ghost" type="button">复制密钥</button>
+    </div>
+  </section>
+
+  <section class="p-card p-how-card">
+    <div class="p-card-title">
+      <p class="eyebrow">GET STARTED</p>
+      <h3>三步开始</h3>
+    </div>
+    <ol class="p-steps">
+      <li>
+        <span class="p-step-num">1</span>
+        <div><strong>扫码连接</strong><p>优先扫描 IPv6 公网地址（手机需有 IPv6，4G/5G 通常已支持）；也可以在同一 Wi-Fi 下扫描局域网地址。</p></div>
+      </li>
+      <li>
+        <span class="p-step-num">2</span>
+        <div><strong>开始遥控</strong><p>在手机上选择会话，看实时回复、发消息和图片、停止任务或新建会话。</p></div>
+      </li>
+      <li>
+        <span class="p-step-num">3</span>
+        <div><strong>在外网使用</strong><p>直接用 IPv6 公网地址，不再经过 Cloudflare 隧道。如果所处网络没有 IPv6 或禁止入站，请改用同一 Wi-Fi 的局域网地址。</p></div>
+      </li>
+    </ol>
+    <div class="p-security-note">
+      <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3 4.5 6v5.9c0 4.4 2.9 8.2 7.5 9.1 4.6-.9 7.5-4.7 7.5-9.1V6L12 3Z"></path><path d="m9 12 2.1 2.1L15.2 10"></path></svg>
+      <p>配对链接等同于操控这台电脑的权限，请只在自己的手机上使用，不要发给他人。公网直连时请确认 IPv6 路由器防火墙只放行此端口，不要暴露其他本机服务。</p>
+    </div>
+  </section>
+</main>
+
+<footer class="p-foot">
+  <span>dsh-phone-remote · 配对与密钥管理只在本机直连时显示</span>
+</footer>
+
+<div id="toast" class="toast" role="status" aria-live="polite" hidden></div>
+
+<div id="pCopyBackdrop" class="backdrop" hidden></div>
+<section id="pCopyDialog" class="p-copy-dialog" role="dialog" aria-modal="true" aria-labelledby="pCopyTitle" hidden>
+  <p class="eyebrow">MANUAL COPY</p>
+  <h2 id="pCopyTitle">请手动复制</h2>
+  <p class="p-copy-tip">浏览器没有允许自动复制。请按 <strong>Ctrl/⌘ + C</strong>，或在手机上长按文本框全选复制。</p>
+  <textarea id="pCopyText" class="p-copy-textarea" readonly rows="4" spellcheck="false" aria-label="待复制的配对链接或密钥"></textarea>
+  <div class="p-copy-actions">
+    <button id="pCopySelectBtn" class="p-ghost" type="button">全选</button>
+    <button id="pCopyCloseBtn" class="primary-btn" type="button">关闭</button>
+  </div>
+  <p class="p-copy-warning">这段文字含配对密钥，等同于完全控制此电脑；请勿转发。</p>
+</section>
+<script type="module" src="/pair.js"></script>
+</body>
+</html>

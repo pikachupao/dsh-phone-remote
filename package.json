@@ -1,0 +1,44 @@
+{
+  "name": "dsh-phone-remote",
+  "version": "0.2.3",
+  "private": true,
+  "type": "module",
+  "description": "Control this DeepSeek Harness desktop from a phone over direct IPv6 HTTPS or the local network, with in-app file previews.",
+  "keywords": [
+    "dsh",
+    "dsh-plugin",
+    "deepseek-harness",
+    "mobile",
+    "remote-control"
+  ],
+  "license": "MIT",
+  "exports": {
+    ".": "./index.js",
+    "./locale/*.json": "./locale/*.json",
+    "./icon": "./icon.svg",
+    "./package.json": "./package.json"
+  },
+  "dsh": {
+    "bundle": {
+      "patch": "./cordis.patch.yml"
+    }
+  },
+  "files": [
+    "index.js",
+    "src",
+    "public",
+    "cordis.patch.yml",
+    "locale/*.json",
+    "icon.svg",
+    "README.md"
+  ],
+  "dependencies": {
+    "pdfjs-dist": "6.5.438",
+    "qrcode": "^1.5.4",
+    "ws": "^8.23.4"
+  },
+  "engines": {
+    "node": ">=22",
+    "dsh": "^0.3.0-rc.5"
+  }
+}

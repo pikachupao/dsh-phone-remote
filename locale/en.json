@@ -1,0 +1,6 @@
+{
+  "meta": {
+    "title": "Phone remote",
+    "description": "Control this DSH desktop from a phone over direct IPv6 public access or the same Wi-Fi LAN, using HTTPS with a self-signed certificate and no Cloudflare tunnel by default. Open http://127.0.0.1:8788/pair on the computer to show the pairing QR code; scan it to view sessions, follow replies live, send text or images, switch the model and reasoning effort, queue or steer prompts, stop a turn, and create sessions. Phone-side slash commands are supported (/goal etc., including Chinese aliases), with command results shown as cards; /model opens the model sheet. File cards for DSH present deliveries open an in-browser preview for PDFs, images, Markdown, text/code, CSV/TSV, audio/video, sandboxed HTML, and Office documents converted to PDF, plus original-file download. The composer follows the software keyboard. Access is protected by a random long key stored in DSH credentials; phone commands run as you with your files and tool permissions, and approvals/questions still need to be answered on the desktop."
+  }
+}
