@@ -33,7 +33,7 @@ import {
 
 const PUBLIC_DIR = fileURLToPath(new URL('../public/', import.meta.url))
 const PACKAGE_DIR = fileURLToPath(new URL('../', import.meta.url))
-const VERSION = '0.2.3'
+const VERSION = '0.3.0'
 
 function defaultTlsDirectory() {
   return path.join(process.env.DSH_HOME || path.join(os.homedir(), '.dsh'), 'phone-remote', 'tls')
@@ -462,6 +462,7 @@ class PhoneRemoteServer {
     this.activeWs = new Set()
     this.pendingQuestions = new Map()
     this.pendingApprovals = new Map()
+    this.desktopRoutes = []
     this.lastPhoneSeen = 0
     this.failures = new Map()
     this.qrCache = new Map()
@@ -614,6 +615,7 @@ class PhoneRemoteServer {
     const targetHost = isWildcardHost(host) ? (host === '::' ? '::1' : '127.0.0.1') : host
     const tunnelTarget = `${this.protocol}//${formatUrlHost(targetHost)}:${this.port}`
     this.tunnel = new CloudflareTunnel({ target: tunnelTarget, config: this.config, log: this.log })
+    this._registerDesktopRoutes()
     this.log(`手机遥控已启动，监听 ${host}:${this.port}`)
     this.log(`电脑上打开配对页：${pairHint}`)
     for (const item of this._lanInterfaces()) {
@@ -1029,8 +1031,56 @@ class PhoneRemoteServer {
     this._sendJson(res, 200, { ok: true })
   }
 
+  _registerDesktopRoutes() {
+    const webServer = this.ctx.get('webServer')
+    if (!webServer?.register) return
+    const register = (path, handler) => {
+      try {
+        const dispose = webServer.register({
+          kind: 'exact',
+          path,
+          auth: 'required',
+          handler: async (req, res) => {
+            try {
+              await handler(req, res)
+            } catch (error) {
+              if (!res.writableEnded) this._sendError(res, 500, 'internal', error?.message ?? '手机遥控侧边栏服务出错')
+            }
+          },
+        })
+        if (typeof dispose === 'function') this.desktopRoutes.push(dispose)
+      } catch (error) {
+        this.log(`注册桌面侧边栏路由失败（${path}）：${error?.message ?? error}`)
+      }
+    }
+    register('/phone-remote/pairing', async (req, res) => {
+      if (req.method !== 'GET') {
+        res.writeHead(405, { allow: 'GET' })
+        res.end()
+        return
+      }
+      this._sendJson(res, 200, await this._pairingInfo())
+    })
+    register('/phone-remote/rotate', async (req, res) => {
+      if (req.method !== 'POST') {
+        res.writeHead(405, { allow: 'POST' })
+        res.end()
+        return
+      }
+      if (req.headers['x-phone-remote'] !== '1') {
+        this._sendError(res, 403, 'csrf', '缺少 X-Phone-Remote 请求头')
+        return
+      }
+      await this.rotateKey()
+      this._sendJson(res, 200, { ok: true, ...(await this._pairingInfo()) })
+    })
+  }
+
   async close() {
     this.closing = true
+    for (const dispose of this.desktopRoutes.splice(0)) {
+      try { dispose() } catch {}
+    }
     for (const record of this.pendingQuestions.values()) {
       if (!record.finished) {
         record.finished = true
@@ -1296,6 +1346,7 @@ class PhoneRemoteServer {
       customPublic,
       tunnelEnabled: this.config.tunnel !== 'off',
       tunnel: { ...tunnelState, link: tunnelLink, qr: tunnelQr },
+      pairPageUrl: this.pairPageUrl,
     }
   }
 

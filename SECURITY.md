@@ -14,5 +14,8 @@ cookies as passwords.
   and rotate the key. Every paired device is signed out immediately.
 - Expose only the HTTPS port (8787 by default) on the public internet. Never
   forward the local pairing pages (`8788`, `/pair`, `/api/local/*`).
+- The in-app sidebar reads pairing data from the DSH Web origin's
+  `/phone-remote/pairing` route. That route is registered with DSH Web
+  authentication (`auth: 'required'`) and is not an anonymous endpoint.
 - Report vulnerabilities privately to the repository owner rather than opening
   a public issue with exploit or credential details.
