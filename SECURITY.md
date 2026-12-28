@@ -23,3 +23,7 @@ cookies as passwords.
   authentication (`auth: 'required'`) and is not an anonymous endpoint.
 - Report vulnerabilities privately to the repository owner rather than opening
   a public issue with exploit or credential details.
+- Reasoning translation is opt-in through DSH's own translation settings. When
+  a reasoning block is expanded, its text is sent to the selected translation
+  provider (for example Bing, Google or DeepSeek); the phone mirrors that
+  behavior and shows the original switchable text.

@@ -34,7 +34,7 @@ import {
 
 const PUBLIC_DIR = fileURLToPath(new URL('../public/', import.meta.url))
 const PACKAGE_DIR = fileURLToPath(new URL('../', import.meta.url))
-const VERSION = '0.4.0'
+const VERSION = '0.4.1'
 
 function defaultTlsDirectory() {
   return path.join(process.env.DSH_HOME || path.join(os.homedir(), '.dsh'), 'phone-remote', 'tls')
@@ -444,6 +444,30 @@ function normalizePublicUrl(value) {
   }
 }
 
+function reasoningFragmentsForTranslation(text, maxTextChars) {
+  const result = []
+  const separator = /\r?\n(?:[\t ]*\r?\n)+/g
+  let start = 0
+  while (true) {
+    const match = separator.exec(text)
+    let remaining = text.slice(start, match?.index ?? text.length)
+    while (remaining.length > maxTextChars) {
+      let cut = maxTextChars
+      if (/[\uD800-\uDBFF]/.test(remaining.charAt(cut - 1))) cut -= 1
+      const whitespace = remaining.slice(0, cut).search(/\s+\S*$/)
+      if (whitespace > 0) cut = whitespace
+      const source = remaining.slice(0, cut)
+      remaining = remaining.slice(cut)
+      const suffix = remaining.match(/^\s+/)?.[0] ?? ''
+      remaining = remaining.slice(suffix.length)
+      result.push({ text: source, suffix })
+    }
+    result.push({ text: remaining, suffix: match?.[0] ?? '' })
+    if (match === null) return result
+    start = match.index + match[0].length
+  }
+}
+
 class PhoneRemoteServer {
   constructor(ctx, config, log) {
     this.ctx = ctx
@@ -765,6 +789,74 @@ class PhoneRemoteServer {
       sessions,
       estimateNote: typeof value.estimateNote === 'string' ? value.estimateNote : '',
     })
+  }
+
+  async _translationSnapshot(signal) {
+    const cot = this.ctx.get('cotTranslation')
+    if (!cot?.limits || !cot?.translate) return null
+    const snapshot = await cot.limits(signal)
+    if (!snapshot || typeof snapshot !== 'object') return null
+    const preferences = snapshot.preferences && typeof snapshot.preferences === 'object' ? snapshot.preferences : {}
+    const provider = typeof preferences.provider === 'string' ? preferences.provider : ''
+    const targetLanguage = typeof preferences.targetLanguage === 'string' ? preferences.targetLanguage : 'auto'
+    const maxTextChars = Math.max(200, Math.floor(Number(snapshot.maxTextChars) || 4000))
+    const availableProviders = Array.isArray(snapshot.availableProviders) ? snapshot.availableProviders.map(String) : []
+    if (!provider) return null
+    return { cot, provider, targetLanguage, maxTextChars, availableProviders }
+  }
+
+  async _translationStatus(res) {
+    try {
+      const snapshot = await this._translationSnapshot(AbortSignal.timeout(15000))
+      if (!snapshot) { this._sendJson(res, 200, { ok: true, available: false }); return }
+      this._sendJson(res, 200, {
+        ok: true,
+        available: snapshot.availableProviders.includes(snapshot.provider),
+        provider: snapshot.provider,
+        targetLanguage: snapshot.targetLanguage,
+        maxTextChars: snapshot.maxTextChars,
+        availableProviders: snapshot.availableProviders,
+      })
+    } catch (error) {
+      this._sendJson(res, 200, { ok: true, available: false, error: errorMessage(error) })
+    }
+  }
+
+  async _translateReasoning(req, res) {
+    const body = await this._readJson(req)
+    const text = typeof body.text === 'string' ? body.text : ''
+    const sessionId = typeof body.sessionId === 'string' ? body.sessionId : ''
+    if (!text.trim()) { this._sendJson(res, 200, { ok: true, translated: text, provider: '', targetLanguage: '' }); return }
+    if (text.length > 60000) throw httpError(413, '思考内容过长，超出翻译范围', 'reasoning-too-long')
+    if (!/^session-[A-Za-z0-9-]{8,}$/.test(sessionId)) throw httpError(400, '无效的会话 ID', 'session-id')
+    let snapshot
+    try { snapshot = await this._translationSnapshot(AbortSignal.timeout(15000)) }
+    catch (error) { throw httpError(503, '翻译服务暂时不可用，请稍后重试', 'translation-unavailable') }
+    if (!snapshot) throw httpError(503, '未启用 DSH 的思考过程翻译插件', 'translation-unavailable')
+    if (!snapshot.availableProviders.includes(snapshot.provider)) {
+      throw httpError(503, '当前翻译服务不可用，请在 DSH 的翻译设置里选择可用服务', 'translation-unavailable')
+    }
+    const requestedTarget = typeof body.targetLanguage === 'string' && /^(?:auto|[a-zA-Z]{2,8}(?:-[a-zA-Z0-9]{1,8})*)$/.test(body.targetLanguage.trim())
+      ? body.targetLanguage.trim()
+      : 'zh-CN'
+    const targetLanguage = snapshot.targetLanguage !== 'auto' ? snapshot.targetLanguage : (requestedTarget === 'auto' ? 'zh-CN' : requestedTarget)
+    let translated = ''
+    try {
+      for (const fragment of reasoningFragmentsForTranslation(text, snapshot.maxTextChars)) {
+        if (!fragment.text.trim()) { translated += fragment.text + fragment.suffix; continue }
+        const piece = await snapshot.cot.translate({
+          text: fragment.text,
+          targetLanguage,
+          provider: snapshot.provider,
+          sessionId,
+        }, AbortSignal.timeout(30000))
+        translated += (typeof piece === 'string' ? piece : fragment.text) + fragment.suffix
+      }
+    } catch (error) {
+      this.log(`翻译思考过程失败：${errorMessage(error)}`)
+      throw httpError(502, '翻译失败，请稍后重试', 'translation-failed')
+    }
+    this._sendJson(res, 200, { ok: true, translated, provider: snapshot.provider, targetLanguage })
   }
 
   async _pushSubscribe(req, res) {
@@ -1632,6 +1724,13 @@ class PhoneRemoteServer {
     if (pathname === '/api/token-ledger') {
       if (method !== 'GET') return this._methodNotAllowed(res, 'GET')
       await this._tokenLedgerInfo(res, url)
+      return
+    }
+
+    if (pathname === '/api/translation') {
+      if (method === 'GET') await this._translationStatus(res)
+      else if (method === 'POST') await this._translateReasoning(req, res)
+      else this._methodNotAllowed(res, 'GET, POST')
       return
     }
 

@@ -1361,6 +1361,46 @@ code {
   transform: rotate(90deg);
 }
 
+.reasoning:not([open]) > .reasoning-toolbar {
+  display: none;
+}
+
+.reasoning-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 7px;
+  margin-top: 7px;
+}
+
+.reasoning-action {
+  padding: 2px 8px;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  background: var(--surface);
+  color: var(--accent);
+  font: inherit;
+  font-size: 11px;
+  font-weight: 600;
+  line-height: 1.4;
+  cursor: pointer;
+}
+
+.reasoning-action:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+
+.reasoning-status {
+  color: var(--faint);
+  font-size: 11px;
+  line-height: 1.4;
+}
+
+.reasoning-status.is-error {
+  color: var(--danger);
+}
+
 .reasoning-body {
   max-height: 45dvh;
   overflow: auto;

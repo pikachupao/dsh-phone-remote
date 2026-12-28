@@ -2065,6 +2065,17 @@ function handleLiveEvent(event, current) {
   renderModelBar()
 }
 
+function newReasoningTranslationState() {
+  return {
+    translation: '',
+    translationState: 'idle',
+    translationError: '',
+    translationProvider: '',
+    translationTarget: '',
+    reasoningView: 'original',
+  }
+}
+
 function fileSignature(files) {
   return (Array.isArray(files) ? files : [])
     .map(file => `${String(file?.name || '')}:${Number(file?.bytes) || 0}`)
@@ -2114,6 +2125,7 @@ function mutateEvent(current, event, { historical }) {
             text: reasoning,
             time,
             version: 1,
+            ...newReasoningTranslationState(),
           })
         }
         break
@@ -2125,6 +2137,7 @@ function mutateEvent(current, event, { historical }) {
         reasoning,
         time,
         version: 1,
+        ...newReasoningTranslationState(),
       })
       break
     }
@@ -2449,6 +2462,133 @@ function chatTextToHtml(text) {
   return renderMarkdown(text)
 }
 
+const REASONING_PROVIDER_LABELS = {
+  bing: 'Bing',
+  google: 'Google',
+  'deepseek-account': 'DeepSeek Account',
+  'deepseek-official': 'DeepSeek 官方',
+}
+
+function reasoningDisplayText(entry) {
+  if (entry.reasoningView === 'translation' && entry.translation) return entry.translation
+  return entry.reasoning || entry.text || ''
+}
+
+function refreshReasoningBlockDom(details, entry) {
+  if (!details || !entry) return
+  const body = details.querySelector('.reasoning-body')
+  if (body) body.textContent = reasoningDisplayText(entry)
+  const toolbar = details.querySelector('.reasoning-toolbar')
+  if (!toolbar) return
+  toolbar.replaceChildren()
+  const state = entry.translationState || 'idle'
+  const addStatus = (text, isError = false) => {
+    const status = document.createElement('span')
+    status.className = `reasoning-status${isError ? ' is-error' : ''}`
+    status.textContent = text
+    if (isError) status.setAttribute('role', 'status')
+    toolbar.appendChild(status)
+  }
+  const addButton = (text, action) => {
+    const button = document.createElement('button')
+    button.type = 'button'
+    button.className = 'reasoning-action'
+    button.dataset.reasoningAction = action
+    button.textContent = text
+    toolbar.appendChild(button)
+  }
+  if (state === 'loading') {
+    addStatus('正在翻译…')
+  } else if (state === 'error') {
+    addStatus(entry.translationError || '翻译失败', true)
+    addButton('重试', 'retry')
+  } else if (entry.translation) {
+    addButton(entry.reasoningView === 'translation' ? '查看原文' : '查看译文', 'toggle')
+    if (entry.reasoningView === 'translation') {
+      const provider = REASONING_PROVIDER_LABELS[entry.translationProvider] || entry.translationProvider
+      if (provider) addStatus(`由 ${provider} 翻译`)
+    }
+  } else {
+    addButton('翻译', 'translate')
+  }
+}
+
+function refreshReasoningNodes(entry) {
+  if (!entry?.id) return
+  for (const details of $$('#transcript details[data-reasoning-id]')) {
+    if (details.dataset.reasoningId === entry.id) refreshReasoningBlockDom(details, entry)
+  }
+}
+
+async function translateReasoningEntry(entry) {
+  const current = state.current
+  if (!current || !entry || entry.translationState === 'loading' || entry.translationState === 'done') return
+  entry.translationState = 'loading'
+  entry.translationError = ''
+  refreshReasoningNodes(entry)
+  try {
+    const language = (() => {
+      try { return navigator.languages?.[0] || navigator.language || 'zh-CN' } catch { return 'zh-CN' }
+    })()
+    const result = await api('/translation', {
+      method: 'POST',
+      body: {
+        sessionId: current.sessionId,
+        text: entry.reasoning || entry.text || '',
+        targetLanguage: language,
+      },
+    })
+    if (!result || typeof result.translated !== 'string' || !result.translated.trim()) throw new Error('翻译服务没有返回内容')
+    entry.translation = result.translated
+    entry.translationState = 'done'
+    entry.translationError = ''
+    entry.translationProvider = typeof result.provider === 'string' ? result.provider : ''
+    entry.translationTarget = typeof result.targetLanguage === 'string' ? result.targetLanguage : ''
+    entry.reasoningView = 'translation'
+  } catch (error) {
+    entry.translationState = 'error'
+    entry.translationError = error.message || '翻译失败'
+  }
+  refreshReasoningNodes(entry)
+}
+
+function buildReasoningBlock(entry, { step = false, open = false } = {}) {
+  const details = document.createElement('details')
+  details.className = step ? 'reasoning reasoning-step' : 'reasoning'
+  details.dataset.reasoningId = entry.id || ''
+  if (open) details.open = true
+  const summary = document.createElement('summary')
+  summary.textContent = '思考过程'
+  const toolbar = document.createElement('div')
+  toolbar.className = 'reasoning-toolbar'
+  const body = document.createElement('div')
+  body.className = 'reasoning-body'
+  details.append(summary, toolbar, body)
+  refreshReasoningBlockDom(details, entry)
+  details.addEventListener('toggle', () => {
+    if (details.open && entry.translationState === 'idle') void translateReasoningEntry(entry)
+  })
+  details.addEventListener('click', event => {
+    const button = event.target.closest('[data-reasoning-action]')
+    if (!button) return
+    event.preventDefault()
+    const action = button.dataset.reasoningAction
+    if (action === 'toggle') {
+      entry.reasoningView = entry.reasoningView === 'translation' ? 'original' : 'translation'
+      refreshReasoningNodes(entry)
+    } else if (action === 'retry') {
+      entry.translationState = 'idle'
+      entry.translationError = ''
+      refreshReasoningNodes(entry)
+      void translateReasoningEntry(entry)
+    } else if (action === 'translate') {
+      void translateReasoningEntry(entry)
+    }
+  })
+  if (open && entry.translationState === 'idle') queueMicrotask(() => { if (details.isConnected && details.open) void translateReasoningEntry(entry) })
+  return details
+}
+
 function buildEntryNode(entry, { openDetails = false } = {}) {
   const node = document.createElement('div')
   node.className = `entry ${entry.kind}`
@@ -2512,29 +2652,20 @@ function buildEntryNode(entry, { openDetails = false } = {}) {
   }
 
   if (entry.kind === 'reasoning') {
-    const details = document.createElement('details')
-    details.className = 'reasoning reasoning-step'
-    const summary = document.createElement('summary')
-    summary.textContent = '思考过程'
-    const body = document.createElement('div')
-    body.className = 'reasoning-body'
-    body.textContent = entry.text || ''
-    details.append(summary, body)
-    node.appendChild(details)
+    node.appendChild(buildReasoningBlock(entry, { step: true, open: openDetails }))
     return node
   }
 
   if (entry.kind === 'assistant') {
     const bubble = document.createElement('div')
     bubble.className = 'bubble assistant-bubble'
-    let html = ''
-    if (entry.reasoning) {
-      html += `<details class="reasoning"><summary>思考过程</summary><div class="reasoning-body">${esc(entry.reasoning)}</div></details>`
-    }
+    if (entry.reasoning) bubble.appendChild(buildReasoningBlock(entry))
     if (entry.text) {
-      html += `<div class="md">${chatTextToHtml(entry.text)}</div>`
+      const text = document.createElement('div')
+      text.className = 'md'
+      text.innerHTML = chatTextToHtml(entry.text)
+      bubble.appendChild(text)
     }
-    bubble.innerHTML = html
     node.appendChild(bubble)
     if (entry.time) {
       const meta = document.createElement('div')
