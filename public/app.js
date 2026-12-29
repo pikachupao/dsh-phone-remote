@@ -697,6 +697,7 @@ async function enterChat(sessionId, { pushState = true } = {}) {
     queue: [],
     queueCount: 0,
     queueEditing: null,
+    queueCollapsed: true,
     entries: [],
     entryNodes: new Map(),
     toolCalls: new Map(),
@@ -1095,7 +1096,10 @@ function renderQueuePanel() {
   const current = state.current
   const queue = Array.isArray(current?.queue) ? current.queue : []
   if (!current || current.terminalError || queue.length === 0) {
-    if (current) current.queueEditing = null
+    if (current) {
+      current.queueEditing = null
+      current.queueCollapsed = true
+    }
     panel.hidden = true
     list.replaceChildren()
     return
@@ -1109,6 +1113,24 @@ function renderQueuePanel() {
     : null
   panel.hidden = false
   if (countLabel) countLabel.textContent = `${queue.length} 条`
+  const queueExpanded = queue.length === 1 || !current.queueCollapsed || Boolean(current.queueEditing)
+  const toggle = $('#queueToggleBtn')
+  if (toggle) {
+    const collapsible = queue.length > 1
+    toggle.disabled = !collapsible || Boolean(current.queueEditing)
+    toggle.setAttribute('aria-expanded', String(queueExpanded))
+    toggle.setAttribute('aria-label', collapsible
+      ? `${queueExpanded ? '折叠' : '展开'}排队消息（${queue.length} 条）`
+      : `排队消息（${queue.length} 条）`)
+    toggle.title = collapsible ? (queueExpanded ? '折叠排队消息' : '展开排队消息') : ''
+    const chevron = toggle.querySelector('.queue-chevron')
+    if (chevron) chevron.hidden = !collapsible
+  }
+  list.hidden = !queueExpanded
+  if (!queueExpanded) {
+    list.replaceChildren()
+    return
+  }
   list.replaceChildren()
   const placementNames = { queued: '排队', steering: '插队中', context: '上下文' }
   queue.forEach((item, index) => {
@@ -1212,6 +1234,13 @@ function renderQueuePanel() {
       } catch {}
     }
   }
+}
+
+function toggleQueueCollapsed() {
+  const current = state.current
+  if (!current || (current.queue?.length || 0) <= 1 || current.queueEditing) return
+  current.queueCollapsed = !current.queueCollapsed
+  renderQueuePanel()
 }
 
 function beginQueueEdit(itemId) {
@@ -5909,6 +5938,7 @@ function installEvents() {
   $('#tokenBody').addEventListener('click', event => {
     if (event.target.closest('[data-token-retry]')) void loadTokenLedger(true)
   })
+  $('#queueToggleBtn').addEventListener('click', toggleQueueCollapsed)
   $('#queueList').addEventListener('click', event => {
     const button = event.target.closest('[data-queue-action]')
     if (!button) return

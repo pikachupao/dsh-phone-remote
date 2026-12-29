@@ -2187,6 +2187,49 @@ code {
   gap: 10px;
 }
 
+.queue-toggle {
+  width: 100%;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+  -webkit-tap-highlight-color: transparent;
+}
+
+.queue-toggle:disabled {
+  cursor: default;
+}
+
+.queue-toggle:not(:disabled):active .queue-heading {
+  opacity: 0.72;
+}
+
+.queue-toggle:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+  border-radius: 7px;
+}
+
+.queue-head-side {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: 5px;
+}
+
+.queue-chevron {
+  flex: none;
+  color: var(--muted);
+  transition: transform 0.18s ease;
+}
+
+.queue-toggle[aria-expanded="true"] .queue-chevron {
+  transform: rotate(180deg);
+}
+
 .queue-heading {
   display: flex;
   align-items: baseline;
@@ -2218,6 +2261,10 @@ code {
   display: flex;
   flex-direction: column;
   gap: 6px;
+}
+
+.queue-list[hidden] {
+  display: none;
 }
 
 .queue-item {
