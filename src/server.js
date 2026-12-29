@@ -36,7 +36,7 @@ import {
 
 const PUBLIC_DIR = fileURLToPath(new URL('../public/', import.meta.url))
 const PACKAGE_DIR = fileURLToPath(new URL('../', import.meta.url))
-const VERSION = '0.4.6'
+const VERSION = '0.4.7'
 
 function defaultTlsDirectory() {
   return path.join(process.env.DSH_HOME || path.join(os.homedir(), '.dsh'), 'phone-remote', 'tls')
@@ -2087,11 +2087,19 @@ class PhoneRemoteServer {
     try {
       const registry = this.ctx.get('workspaceRegistry')
       if (registry?.list) {
-        workspaces = registry.list().map(workspace => ({
-          id: String(workspace.id),
-          title: String(workspace.title ?? ''),
-          path: String(workspace.path ?? ''),
-        })).filter(workspace => workspace.path)
+        workspaces = registry.list().map(workspace => {
+          let directory = ''
+          try {
+            // DSH 0.4 moved the directory from Workspace.path into the
+            // workspace-owned default environment.
+            directory = String(registry.environments?.mainDirectory?.(workspace.defaultEnvironmentId) ?? '')
+          } catch {}
+          return {
+            id: String(workspace.id),
+            title: String(workspace.title ?? ''),
+            path: directory,
+          }
+        }).filter(workspace => workspace.path)
       }
     } catch (error) {
       this.log(`读取工作区列表失败：${errorMessage(error)}`)
@@ -2787,9 +2795,27 @@ class PhoneRemoteServer {
     return { wf, scope }
   }
 
+  _fileLocation(scope, filePath) {
+    const roots = Array.isArray(scope?.roots) ? scope.roots : []
+    const firstRoot = roots.find(root => root && typeof root.rootDir === 'string' && root.rootDir) || null
+    let absolute = String(filePath ?? '')
+    if (!path.isAbsolute(absolute) && firstRoot) absolute = path.resolve(firstRoot.rootDir, absolute)
+    let matched = null
+    if (path.isAbsolute(absolute)) {
+      for (const root of roots) {
+        if (!root || typeof root.rootDir !== 'string' || !root.rootDir) continue
+        const relative = path.relative(root.rootDir, absolute)
+        if (relative === '' || (!relative.startsWith('..') && !path.isAbsolute(relative))) { matched = root; break }
+      }
+    }
+    const root = matched || firstRoot
+    const hostId = root?.host?.kind === 'exec-host' && typeof root.host.id === 'string' ? root.host.id : undefined
+    return { ...(hostId ? { hostId } : {}), path: absolute }
+  }
+
   async _fileStat(wf, scope, filePath) {
     try {
-      return await wf.stat(scope, filePath, AbortSignal.timeout(15_000))
+      return await wf.stat(scope, this._fileLocation(scope, filePath), AbortSignal.timeout(15_000))
     } catch (error) {
       throw this._wrapServiceError(error)
     }
@@ -2800,6 +2826,7 @@ class PhoneRemoteServer {
       throw httpError(413, '文件过大，无法在线预览，请下载查看', 'file-too-large')
     }
     if (size === 0) return Buffer.alloc(0)
+    const location = this._fileLocation(scope, filePath)
     const chunks = []
     let offset = 0
     for (;;) {
@@ -2808,7 +2835,7 @@ class PhoneRemoteServer {
       const want = remaining === null ? 512 * 1024 : Math.min(512 * 1024, remaining)
       let part
       try {
-        part = await wf.readBytes(scope, filePath, { range: { offset, length: want } }, AbortSignal.timeout(30_000))
+        part = await wf.readBytes(scope, location, { range: { offset, length: want } }, AbortSignal.timeout(30_000))
       } catch (error) {
         throw this._wrapServiceError(error)
       }
@@ -2855,6 +2882,7 @@ class PhoneRemoteServer {
     const extension = fileExtension(name)
     const kind = fileKind(extension, name)
     const size = Number.isFinite(Number(stat.bytes)) ? Number(stat.bytes) : null
+    const location = this._fileLocation(scope, filePath)
     let range = null
     if (size !== null && typeof req.headers.range === 'string' && req.headers.range.trim()) {
       const parsed = parseRangeHeader(req.headers.range, size)
@@ -2894,7 +2922,7 @@ class PhoneRemoteServer {
         if (want <= 0) break
         const part = await wf.readBytes(
           scope,
-          filePath,
+          location,
           { range: { offset, length: want } },
           AbortSignal.timeout(60_000),
         )
@@ -2927,7 +2955,8 @@ class PhoneRemoteServer {
     if (!office?.render) throw httpError(503, 'Office 预览服务不可用', 'office-unavailable')
     let result
     try {
-      result = await office.render(scope, filePath, 'foreground', AbortSignal.timeout(120_000))
+      // DSH 0.4 requires an absolute Office path for document rendering.
+      result = await office.render(scope, String(stat.absolutePath ?? this._fileLocation(scope, filePath).path), 'foreground', AbortSignal.timeout(120_000))
     } catch (error) {
       this.log(`Office 文件转换失败（${filePath}）：${error?.stack ?? errorMessage(error)}`)
       throw httpError(422, `Office 文件转换失败：${errorMessage(error)}`, 'office-convert-failed')

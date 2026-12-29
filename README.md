@@ -127,7 +127,7 @@ npm run privacy-check
 ## 环境与限制
 
 - 仅支持 Host 侧（Node.js）；需要桌面/Web profile 里有 `sessionController` 服务。
-- 当前版本面向 DSH `0.3.0-rc.5`，`package.json` 的 `engines.dsh` 为 `^0.3.0-rc.5`；升级 DSH 到 0.4 前应先做回归测试，不兼容版本会被插件管理器拒绝加载。
+- 当前版本面向 DSH `0.4.0-rc.2`，`package.json` 的 `engines.dsh` 为 `^0.4.0-rc.2`；已按 0.4 的工作区环境和 Workspace Files 接口完成适配（0.3.x 不再兼容）。
 - 模型目录同时兼容 0.3 的 `modelController.catalog()` 与 0.2.x 的 `sessionController.modelCatalog()`。
 - 只有启用可选的 Cloudflare 隧道时才会下载约 40 MB 的 `cloudflared`（默认关闭）。
 - 默认使用自签名 HTTPS 证书；若希望手机不出现证书提示，需要通过自己的域名和可信证书（`tls.certFile` / `tls.keyFile`）或受信任的反向代理。
