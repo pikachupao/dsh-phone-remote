@@ -1113,18 +1113,15 @@ function renderQueuePanel() {
     : null
   panel.hidden = false
   if (countLabel) countLabel.textContent = `${queue.length} 条`
-  const queueExpanded = queue.length === 1 || !current.queueCollapsed || Boolean(current.queueEditing)
+  const queueExpanded = !current.queueCollapsed || Boolean(current.queueEditing)
   const toggle = $('#queueToggleBtn')
   if (toggle) {
-    const collapsible = queue.length > 1
-    toggle.disabled = !collapsible || Boolean(current.queueEditing)
+    toggle.disabled = Boolean(current.queueEditing)
     toggle.setAttribute('aria-expanded', String(queueExpanded))
-    toggle.setAttribute('aria-label', collapsible
-      ? `${queueExpanded ? '折叠' : '展开'}排队消息（${queue.length} 条）`
-      : `排队消息（${queue.length} 条）`)
-    toggle.title = collapsible ? (queueExpanded ? '折叠排队消息' : '展开排队消息') : ''
+    toggle.setAttribute('aria-label', `${queueExpanded ? '折叠' : '展开'}排队消息（${queue.length} 条）`)
+    toggle.title = queueExpanded ? '折叠排队消息' : '展开排队消息'
     const chevron = toggle.querySelector('.queue-chevron')
-    if (chevron) chevron.hidden = !collapsible
+    if (chevron) chevron.hidden = false
   }
   list.hidden = !queueExpanded
   if (!queueExpanded) {
@@ -1238,7 +1235,7 @@ function renderQueuePanel() {
 
 function toggleQueueCollapsed() {
   const current = state.current
-  if (!current || (current.queue?.length || 0) <= 1 || current.queueEditing) return
+  if (!current || !current.queue?.length || current.queueEditing) return
   current.queueCollapsed = !current.queueCollapsed
   renderQueuePanel()
 }
