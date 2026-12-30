@@ -36,7 +36,7 @@ import {
 
 const PUBLIC_DIR = fileURLToPath(new URL('../public/', import.meta.url))
 const PACKAGE_DIR = fileURLToPath(new URL('../', import.meta.url))
-const VERSION = '0.4.7'
+const VERSION = '0.4.8'
 
 function defaultTlsDirectory() {
   return path.join(process.env.DSH_HOME || path.join(os.homedir(), '.dsh'), 'phone-remote', 'tls')
@@ -2720,6 +2720,14 @@ class PhoneRemoteServer {
       throw httpError(400, '指令格式无效', 'command-invalid')
     }
     const attachments = this._encodedCommandImages(body.images)
+    if (Array.isArray(body.files)) {
+      if (body.files.length > 20) throw httpError(400, '一次最多附带 20 个文件', 'too-many-files')
+      for (const item of body.files) {
+        const receiptId = typeof item === 'string' ? item : (typeof item?.receiptId === 'string' ? item.receiptId : '')
+        if (!receiptId) continue
+        attachments.push({ type: 'file', receiptId: receiptId.slice(0, 500) })
+      }
+    }
     const agent = await this._resolveSessionAgent(sessionId)
     let execution
     try {

@@ -2610,7 +2610,7 @@ function scrollToBottom(transcript, smooth = false) {
   transcript.scrollTop = top
 }
 
-const PROCESS_ENTRY_KINDS = new Set(['reasoning', 'tool', 'command'])
+const PROCESS_ENTRY_KINDS = new Set(['reasoning', 'tool'])
 
 function groupProcessEntries(entries) {
   const display = []
@@ -2722,7 +2722,7 @@ function updateScrollButton() {
 }
 
 function chatTextToHtml(text) {
-  return renderMarkdown(text)
+  return renderMarkdown(text, { baseDir: state.current?.cwd || '' })
 }
 
 const REASONING_PROVIDER_LABELS = {
@@ -3160,7 +3160,27 @@ function decodeMarkdownTarget(value) {
     .replace(/&amp;/g, '&')
 }
 
-function localMarkdownLink(label, rawTarget) {
+function dirnameOfPath(value) {
+  const text = String(value || '').replace(/\\/g, '/')
+  const index = text.lastIndexOf('/')
+  return index > 0 ? text.slice(0, index) : (index === 0 ? '/' : '')
+}
+
+function resolveLocalMarkdownPath(target, baseDir) {
+  if (!baseDir || !target) return null
+  if (/^[a-z][a-z0-9+.-]*:/i.test(target) || target.startsWith('//') || target.startsWith('#')) return null
+  const clean = target.split('#')[0].split('?')[0]
+  if (!clean) return null
+  const parts = String(baseDir).replace(/\/+$/, '').split('/')
+  for (const segment of clean.split('/')) {
+    if (!segment || segment === '.') continue
+    if (segment === '..') { if (parts.length > 1) parts.pop(); continue }
+    parts.push(segment)
+  }
+  return parts.join('/') || '/'
+}
+
+function localMarkdownLink(label, rawTarget, options = {}) {
   let target = decodeMarkdownTarget(rawTarget).trim()
   if (target.startsWith('file://')) {
     try {
@@ -3168,13 +3188,16 @@ function localMarkdownLink(label, rawTarget) {
       target = decodeURIComponent(parsed.pathname)
     } catch { return null }
   }
-  if (!target.startsWith('/') && !target.startsWith('~/')) return null
+  if (!target.startsWith('/') && !target.startsWith('~/')) {
+    target = resolveLocalMarkdownPath(target, options?.baseDir)
+    if (!target) return null
+  }
   target = target.replace(/#L\d+(?:-L\d+)?$/i, '')
   if (!target) return null
   return `<a href="#" class="local-file-link" data-file-path="${esc(target)}">${label}</a>`
 }
 
-function inlineMarkdown(line) {
+function inlineMarkdown(line, options = {}) {
   let value = line
   value = value.replace(/\[([^\]]+)\]\((https?:\/\/[^\s)]+)\)/g, (match, label, url) => {
     return `<a href="${url}" target="_blank" rel="noopener noreferrer">${label}</a>`
@@ -3182,16 +3205,16 @@ function inlineMarkdown(line) {
   // DSH's file guidance uses absolute-path Markdown links/images, often
   // wrapped in angle brackets for names with spaces. Turn those into in-app previews.
   value = value.replace(/!\[([^\]]*)\]\(&lt;([^\n]+?)&gt;\)/g, (match, alt, target) => {
-    return localMarkdownLink(alt ? `图片：${alt}` : '查看图片', target) || match
+    return localMarkdownLink(alt ? `图片：${alt}` : '查看图片', target, options) || match
   })
   value = value.replace(/!\[([^\]]*)\]\(([^()\s]+)\)/g, (match, alt, target) => {
-    return localMarkdownLink(alt ? `图片：${alt}` : '查看图片', target) || match
+    return localMarkdownLink(alt ? `图片：${alt}` : '查看图片', target, options) || match
   })
   value = value.replace(/(?<!!)\[([^\]]+)\]\(&lt;([^\n]+?)&gt;\)/g, (match, label, target) => {
-    return localMarkdownLink(label, target) || match
+    return localMarkdownLink(label, target, options) || match
   })
   value = value.replace(/(?<!!)\[([^\]]+)\]\(([^()\s]+)\)/g, (match, label, target) => {
-    return localMarkdownLink(label, target) || match
+    return localMarkdownLink(label, target, options) || match
   })
   value = value.replace(/\*\*([^*\n]+)\*\*/g, '<strong>$1</strong>')
   value = value.replace(/~~([^~\n]+)~~/g, '<del>$1</del>')
@@ -3199,7 +3222,43 @@ function inlineMarkdown(line) {
   return value
 }
 
-function renderMarkdown(input) {
+function splitMarkdownTableRow(line) {
+  let text = String(line || '').trim()
+  if (text.startsWith('|')) text = text.slice(1)
+  if (text.endsWith('|')) text = text.slice(0, -1)
+  return text.split('|').map(cell => cell.trim())
+}
+
+function markdownTableAlignments(line) {
+  const trimmed = String(line || '').trim()
+  if (!trimmed.includes('|')) return null
+  const cells = splitMarkdownTableRow(trimmed)
+  if (cells.length === 0) return null
+  const alignments = []
+  for (const cell of cells) {
+    if (!/^:?-{3,}:?$/.test(cell)) return null
+    const left = cell.startsWith(':')
+    const right = cell.endsWith(':')
+    alignments.push(left && right ? 'center' : left ? 'left' : right ? 'right' : '')
+  }
+  return alignments
+}
+
+function renderMarkdownTable(headers, alignments, rows, options) {
+  const alignAttr = index => alignments[index] ? ` style="text-align:${alignments[index]}"` : ''
+  let html = '<div class="md-table-wrap"><table class="md-table"><thead><tr>'
+  html += headers.map((cell, index) => `<th${alignAttr(index)}>${inlineMarkdown(cell, options)}</th>`).join('')
+  html += '</tr></thead><tbody>'
+  for (const row of rows) {
+    const cells = row.slice(0, headers.length)
+    while (cells.length < headers.length) cells.push('')
+    html += '<tr>' + cells.map((cell, index) => `<td${alignAttr(index)}>${inlineMarkdown(cell, options)}</td>`).join('') + '</tr>'
+  }
+  html += '</tbody></table></div>'
+  return html
+}
+
+function renderMarkdown(input, options = {}) {
   let source = String(input ?? '').replace(/\r\n?/g, '\n')
   const blocks = []
   source = source.replace(/```([^\n`]*)\n([\s\S]*?)```/g, (match, language, code) => {
@@ -3216,7 +3275,8 @@ function renderMarkdown(input) {
   })
   const lines = source.split('\n')
   let html = ''
-  for (const line of lines) {
+  for (let lineIndex = 0; lineIndex < lines.length; lineIndex += 1) {
+    const line = lines[lineIndex]
     const block = line.match(/^\u0000B(\d+)\u0000$/)
     if (block) {
       html += blocks[Number(block[1])] ?? ''
@@ -3226,28 +3286,55 @@ function renderMarkdown(input) {
       html += '<div class="md-gap"></div>'
       continue
     }
+    if (line.includes('|') && lineIndex + 1 < lines.length) {
+      const alignments = markdownTableAlignments(lines[lineIndex + 1])
+      if (alignments) {
+        const headers = splitMarkdownTableRow(line)
+        if (headers.length === alignments.length) {
+          const rows = []
+          let cursor = lineIndex + 2
+          while (cursor < lines.length && lines[cursor].trim() && lines[cursor].includes('|') && !/^\u0000B\d+\u0000$/.test(lines[cursor])) {
+            rows.push(splitMarkdownTableRow(lines[cursor]))
+            cursor += 1
+          }
+          html += renderMarkdownTable(headers, alignments, rows, options)
+          lineIndex = cursor - 1
+          continue
+        }
+      }
+    }
+    if (/^(?:-{3,}|\*{3,}|_{3,})$/.test(line.trim())) {
+      html += '<div class="md-hr" role="separator"></div>'
+      continue
+    }
     const heading = line.match(/^(#{1,6})\s+(.*)$/)
     if (heading) {
       const level = Math.min(3, heading[1].length)
-      html += `<div class="md-heading md-h${level}">${inlineMarkdown(heading[2])}</div>`
+      html += `<div class="md-heading md-h${level}">${inlineMarkdown(heading[2], options)}</div>`
       continue
     }
     const quote = line.match(/^&gt;\s?(.*)$/)
     if (quote) {
-      html += `<div class="md-quote">${inlineMarkdown(quote[1])}</div>`
+      html += `<div class="md-quote">${inlineMarkdown(quote[1], options)}</div>`
       continue
     }
     const unordered = line.match(/^\s*[-*+]\s+(.*)$/)
     if (unordered) {
-      html += `<div class="md-li">• ${inlineMarkdown(unordered[1])}</div>`
+      const task = unordered[1].match(/^\[([ xX])\]\s+(.*)$/)
+      if (task) {
+        const checked = task[1].trim() !== ''
+        html += `<div class="md-li md-task"><span class="md-task-box" aria-hidden="true">${checked ? '☑' : '☐'}</span><span>${inlineMarkdown(task[2], options)}</span></div>`
+      } else {
+        html += `<div class="md-li">• ${inlineMarkdown(unordered[1], options)}</div>`
+      }
       continue
     }
     const ordered = line.match(/^\s*(\d+)[.)]\s+(.*)$/)
     if (ordered) {
-      html += `<div class="md-li">${ordered[1]}. ${inlineMarkdown(ordered[2])}</div>`
+      html += `<div class="md-li">${ordered[1]}. ${inlineMarkdown(ordered[2], options)}</div>`
       continue
     }
-    html += `<div class="md-p">${inlineMarkdown(line)}</div>`
+    html += `<div class="md-p">${inlineMarkdown(line, options)}</div>`
   }
   html = html.replace(/\u0000I(\d+)\u0000/g, (match, index) => inline[Number(index)] ?? '')
   html = html.replace(/\u0000B(\d+)\u0000/g, (match, index) => blocks[Number(index)] ?? '')
@@ -3281,6 +3368,8 @@ const fileViewer = {
   pinch: null,
   rawText: '',
   extractedText: '',
+  markdownMode: 'rendered',
+  markdownNode: null,
 }
 
 function fileExtensionOf(name) {
@@ -3350,7 +3439,14 @@ function updateFileZoomUi() {
   const copy = $('#fileCopyTextBtn')
   const canCopy = fileViewer.zoomable && FILE_COPYABLE_KINDS.has(fileViewer.info?.kind)
   if (copy) copy.hidden = !canCopy
-  if (bar) bar.classList.toggle('has-copy', canCopy)
+  const markdownToggle = $('#fileMarkdownToggleBtn')
+  const canToggleMarkdown = fileViewer.zoomable && fileViewer.info?.kind === 'markdown' && fileViewer.markdownNode !== null
+  if (markdownToggle) {
+    markdownToggle.hidden = !canToggleMarkdown
+    markdownToggle.textContent = fileViewer.markdownMode === 'source' ? '查看渲染' : '查看源码'
+    markdownToggle.setAttribute('aria-pressed', fileViewer.markdownMode === 'source' ? 'true' : 'false')
+  }
+  if (bar) bar.classList.toggle('has-copy', canCopy || canToggleMarkdown)
 }
 
 function refreshFileZoom() {
@@ -3461,6 +3557,8 @@ function invalidateFilePreview() {
   fileViewer.pinch = null
   fileViewer.rawText = ''
   fileViewer.extractedText = ''
+  fileViewer.markdownMode = 'rendered'
+  fileViewer.markdownNode = null
   refreshFileZoom()
   if (fileViewer.observer) {
     try { fileViewer.observer.disconnect() } catch {}
@@ -3737,6 +3835,21 @@ async function renderPdfPreview(token, sessionId, info, convertOffice) {
   }
 }
 
+function buildMarkdownFileNode(rawText) {
+  if (fileViewer.markdownMode === 'source') {
+    const pre = document.createElement('pre')
+    pre.className = 'file-code file-markdown-source'
+    const code = document.createElement('code')
+    code.textContent = rawText
+    pre.appendChild(code)
+    return pre
+  }
+  const content = document.createElement('div')
+  content.className = 'md file-markdown'
+  content.innerHTML = renderMarkdown(rawText, { baseDir: dirnameOfPath(fileViewer.path || '') })
+  return content
+}
+
 async function renderFilePreview(token, sessionId, info) {
   const body = $('#fileViewerBody')
   if (!body) return
@@ -3796,10 +3909,10 @@ async function renderFilePreview(token, sessionId, info) {
     fileViewer.rawText = raw.text
     if (raw.truncated) body.appendChild(fileNote('仅预览文件开头约 2 MB，完整内容请下载查看。'))
     if (info.kind === 'markdown') {
-      const content = document.createElement('div')
-      content.className = 'md file-markdown'
-      content.innerHTML = renderMarkdown(raw.text)
+      const content = buildMarkdownFileNode(raw.text)
+      fileViewer.markdownNode = content
       body.appendChild(content)
+      updateFileZoomUi()
       return
     }
     if (info.kind === 'table') {
@@ -4098,7 +4211,7 @@ function upsertCommandResult(current, commandId, line, result) {
   entry.version += 1
 }
 
-async function runSlashCommand(current, command, input, images) {
+async function runSlashCommand(current, command, input, images, uploadedFiles = []) {
   let data
   try {
     data = await api(`/sessions/${encodeURIComponent(current.sessionId)}/command`, {
@@ -4106,6 +4219,7 @@ async function runSlashCommand(current, command, input, images) {
       body: {
         line: command.canonicalLine,
         images: images.map(image => ({ mediaType: image.mediaType, data: image.data, name: image.name })),
+        files: uploadedFiles.map(upload => upload.receiptId).filter(Boolean),
       },
     })
   } catch (error) {
@@ -4121,6 +4235,9 @@ async function runSlashCommand(current, command, input, images) {
     ? { kind: data.result.kind === 'error' ? 'error' : 'success', ...(typeof data.result.text === 'string' ? { text: data.result.text } : {}) }
     : { kind: 'success' }
   upsertCommandResult(current, data.commandId, data.line || command.canonicalLine, result)
+  showToast(result.kind === 'error'
+    ? `指令 /${command.name} 执行失败${result.text ? `：${String(result.text).slice(0, 120)}` : ''}`
+    : `指令 /${command.name} 已执行`)
   if (result.kind !== 'error') {
     input.value = ''
     state.images = []
@@ -4545,6 +4662,28 @@ async function handleImageFiles(files) {
   updateComposer()
 }
 
+async function uploadSelectedFiles(current, files) {
+  const uploadedFiles = []
+  for (const item of files) {
+    if (state.current !== current) return null
+    if (item.status === 'uploaded' && item.receiptId) {
+      uploadedFiles.push({ receiptId: item.receiptId, file: { name: item.name, bytes: item.uploadedBytes || item.size } })
+      continue
+    }
+    showToast(`正在上传 ${item.name}…`)
+    try {
+      uploadedFiles.push(await uploadFileAttachment(current, item))
+    } catch (error) {
+      if (error?.name === 'AbortError') {
+        showToast(`已取消上传 ${item.name}`)
+        return null
+      }
+      throw error
+    }
+  }
+  return uploadedFiles
+}
+
 async function sendMessage() {
   const current = state.current
   const input = $('#composerInput')
@@ -4556,10 +4695,6 @@ async function sendMessage() {
   state.submitting = true
   updateComposer()
   try {
-    if (text.startsWith('/') && files.length > 0) {
-      showToast('斜杠指令暂不支持文件附件，请把文件直接发给 DSH')
-      return
-    }
     // A slash line is a Host command, never a model prompt. Resolve aliases
     // and the session-scoped command directory before deciding what it is.
     if (text.startsWith('/')) {
@@ -4573,8 +4708,8 @@ async function sendMessage() {
       const command = Array.isArray(commands) ? parseSlashCommand(text, commands) : null
       if (command) {
         if (command.kind === 'local-model') {
-          if (state.images.length > 0) {
-            showToast('切换模型不附带图片，请先移除图片')
+          if (state.images.length > 0 || files.length > 0) {
+            showToast('切换模型不附带附件，请先移除图片/文件')
             return
           }
           input.value = ''
@@ -4589,35 +4724,20 @@ async function sendMessage() {
           return
         }
         if (command.kind === 'host') {
-          if (images.length > 0 && command.descriptor.input?.attachments !== true) {
-            showToast('这个指令不支持附带图片')
+          if ((images.length > 0 || files.length > 0) && command.descriptor.input?.attachments !== true) {
+            showToast('这个指令不支持附件')
             return
           }
-          await runSlashCommand(current, command, input, images)
+          const uploadedForCommand = await uploadSelectedFiles(current, files)
+          if (state.current !== current || !uploadedForCommand) return
+          await runSlashCommand(current, command, input, images, uploadedForCommand)
           return
         }
       }
     }
 
-    const uploadedFiles = []
-    for (const item of files) {
-      if (state.current !== current) return
-      if (item.status === 'uploaded' && item.receiptId) {
-        uploadedFiles.push({ receiptId: item.receiptId, file: { name: item.name, bytes: item.uploadedBytes || item.size } })
-        continue
-      }
-      showToast(`正在上传 ${item.name}…`)
-      try {
-        uploadedFiles.push(await uploadFileAttachment(current, item))
-      } catch (error) {
-        if (error?.name === 'AbortError') {
-          showToast(`已取消上传 ${item.name}`)
-          return
-        }
-        throw error
-      }
-    }
-    if (state.current !== current) return
+    const uploadedFiles = await uploadSelectedFiles(current, files)
+    if (state.current !== current || !uploadedFiles) return
 
     const wasRunning = current.running
     const mode = wasRunning ? state.mode : 'queue'
@@ -6067,7 +6187,27 @@ function installEvents() {
   $('#fileZoomIn').addEventListener('click', () => setFileZoom(fileViewer.zoom + FILE_ZOOM_STEP))
   $('#fileZoomReset').addEventListener('click', () => setFileZoom(1))
   $('#fileCopyTextBtn').addEventListener('click', () => { void copyFileText() })
+  $('#fileMarkdownToggleBtn').addEventListener('click', () => {
+    if (fileViewer.info?.kind !== 'markdown' || !fileViewer.markdownNode) return
+    fileViewer.markdownMode = fileViewer.markdownMode === 'source' ? 'rendered' : 'source'
+    const next = buildMarkdownFileNode(fileViewer.rawText)
+    fileViewer.markdownNode.replaceWith(next)
+    fileViewer.markdownNode = next
+    updateFileZoomUi()
+  })
   const fileBody = $('#fileViewerBody')
+  fileBody.addEventListener('click', event => {
+    const target = event.target.closest('[data-file-path]')
+    if (!target) return
+    event.preventDefault()
+    const path = target.dataset.filePath
+    if (!path) return
+    void openFilePreview({
+      path,
+      name: target.dataset.fileName || basename(path),
+      description: target.dataset.fileDescription || '',
+    })
+  })
   fileBody.addEventListener('touchstart', event => {
     if (!fileViewer.zoomable || event.touches.length !== 2) return
     const [a, b] = event.touches
