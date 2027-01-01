@@ -171,10 +171,14 @@
         <h2 id="chatTitle">会话</h2>
         <p id="chatMeta" class="chat-meta"></p>
       </div>
+      <button id="chatInfoToggleBtn" class="icon-btn chat-info-toggle" type="button" aria-controls="chatTopInfo" aria-expanded="true" aria-label="折叠模型与统计信息" title="折叠模型与统计信息">
+        <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6"></path></svg>
+      </button>
       <button id="chatMenuBtn" class="icon-btn" type="button" aria-label="对话操作" title="对话操作">
         <svg viewBox="0 0 24 24" width="20" height="20" fill="currentColor"><circle cx="5" cy="12" r="1.7"></circle><circle cx="12" cy="12" r="1.7"></circle><circle cx="19" cy="12" r="1.7"></circle></svg>
       </button>
     </header>
+    <div id="chatTopInfo" class="chat-top-info">
     <div class="chat-model-row">
       <button id="chatModelBtn" class="chat-model-btn" type="button" aria-haspopup="dialog" aria-label="模型与思考强度" title="模型与思考强度">
         <span class="chat-model-icon" aria-hidden="true">
@@ -197,6 +201,7 @@
       <span class="chat-stat-pill" title="会话平均输出速度（已结算步骤的 provider output tokens / 解码时间）"><span class="chat-stat-label">输出速度</span><strong id="chatSpeed">—</strong></span>
       <span class="chat-stat-pill" title="本会话累计 token 用量"><span class="chat-stat-label">Token</span><strong id="chatTokens">—</strong></span>
       <span class="chat-stat-pill" title="缓存读取占计费输入 token 的比例"><span class="chat-stat-label">缓存命中</span><strong id="chatCacheHit">—</strong></span>
+    </div>
     </div>
     <div id="chatStatus" class="chat-status" hidden></div>
     <div id="connectionBar" class="connection-bar" hidden>连接中断，正在重连…</div>

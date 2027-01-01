@@ -41,6 +41,7 @@ const state = {
   pluginsRequest: null,
   token: { data: null, loading: false, error: '', range: '30', request: null, seq: 0 },
   push: { initialized: false, supported: false, enabled: false, busy: false, permission: 'default', registration: null, publicKey: '', localOnly: false },
+  chatInfoCollapsed: (() => { try { return localStorage.getItem('dsh-phone-remote-topinfo-collapsed') === '1' } catch { return false } })(),
 }
 
 const TOOL_LABELS = {
@@ -755,6 +756,7 @@ async function enterChat(sessionId, { pushState = true } = {}) {
   }
   $('#attachBtn').disabled = false
   showView('chat')
+  renderChatInfoCollapse()
   updateChatHeader()
   updateChatStatus()
   updateConnectionBar()
@@ -909,8 +911,37 @@ function updateChatHeader() {
   else if (current.connection !== 'live') parts.push(current.connection === 'connecting' ? '连接中' : '重连中')
   else parts.push(current.running ? '运行中' : '空闲')
   if (current.queueCount > 0) parts.push(`${current.queueCount} 条排队`)
-  $('#chatMeta').textContent = parts.join(' · ')
+  if (state.chatInfoCollapsed) {
+    const context = contextOccupancyOf(current)
+    if (context) parts.push(`上下文 ${context.percent}%`)
+  }
+  const metaEl = $('#chatMeta')
+  metaEl.textContent = parts.join(' · ')
+  const info = state.chatInfoCollapsed ? modelBarInfo(current) : null
+  metaEl.title = info?.name && info.name !== '读取中…' && info.name !== '模型信息不可用'
+    ? `${info.effort ? `${info.name} · 思考 ${info.effort}` : info.name} · 点击右上箭头展开模型与统计`
+    : ''
   updateDocumentTitle()
+}
+
+function renderChatInfoCollapse() {
+  const topInfo = $('#chatTopInfo')
+  const toggle = $('#chatInfoToggleBtn')
+  const collapsed = Boolean(state.chatInfoCollapsed)
+  if (topInfo) topInfo.hidden = collapsed
+  if (toggle) {
+    const expanded = !collapsed
+    toggle.setAttribute('aria-expanded', expanded ? 'true' : 'false')
+    toggle.setAttribute('aria-label', expanded ? '折叠模型与统计信息' : '展开模型与统计信息')
+    toggle.title = expanded ? '折叠模型与统计信息' : '展开模型与统计信息'
+  }
+}
+
+function toggleChatInfoCollapsed() {
+  state.chatInfoCollapsed = !state.chatInfoCollapsed
+  try { localStorage.setItem('dsh-phone-remote-topinfo-collapsed', state.chatInfoCollapsed ? '1' : '0') } catch {}
+  renderChatInfoCollapse()
+  updateChatHeader()
 }
 
 function formatTokenCount(value) {
@@ -961,6 +992,7 @@ function renderContextMeter() {
   button.title = `上下文已用 ${context.percent}%`
   const sheet = $('#contextSheet')
   if (sheet && !sheet.hidden) renderContextSheet()
+  if (state.chatInfoCollapsed) updateChatHeader()
 }
 
 function renderContextSheet() {
@@ -4895,6 +4927,7 @@ function renderModelBar() {
       ? `当前：${info.title}`
       : (current.modelLoading ? '读取中…' : '读取失败，点击重试')
   }
+  if (state.chatInfoCollapsed) updateChatHeader()
 }
 
 async function loadModelState(current, { showToastOnError = false } = {}) {
@@ -6124,6 +6157,7 @@ function installEvents() {
     void enterChat(button.dataset.sessionId, { pushState: true })
   })
   $('#backBtn').addEventListener('click', goBack)
+  $('#chatInfoToggleBtn').addEventListener('click', toggleChatInfoCollapsed)
   $('#chatMenuBtn').addEventListener('click', openMenuSheet)
   $('#chatModelBtn').addEventListener('click', () => { void openModelSheet() })
   $('#menuModelBtn').addEventListener('click', () => {

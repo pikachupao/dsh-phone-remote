@@ -830,6 +830,27 @@ code {
   text-align: center;
 }
 
+.chat-info-toggle svg {
+  transition: transform 0.18s ease;
+}
+
+.chat-info-toggle[aria-expanded="true"] svg {
+  transform: rotate(180deg);
+}
+
+.chat-top-info {
+  width: 100%;
+  max-width: 860px;
+  flex: none;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+}
+
+.chat-top-info[hidden] {
+  display: none;
+}
+
 .chat-title-wrap h2 {
   margin: 0;
   overflow: hidden;
